@@ -1,13 +1,14 @@
-"""Command line: prepare / info / query / show-code / plan / variants / fuzz / bench."""
+"""Command line: prepare / info / query / show-code / plan / variants / fuzz / bench / regret."""
 
 from __future__ import annotations
 
 import argparse
+import csv
 import sys
 
 import numpy as np
 
-from . import bench, codegen, data, engine, fuzz, planner, queries, result, sqlfront, variants
+from . import bench, codegen, data, engine, fuzz, planner, queries, regret, result, sqlfront, variants
 from .catalog import DEFAULT_CHUNK_SHIFT, Catalog
 
 
@@ -173,6 +174,45 @@ def cmd_bench(args) -> int:
     return 0 if all(r["correct"] for r in records) else 1
 
 
+def cmd_regret(args) -> int:
+    """Planner regret against the best of all filter orders (exact counts)."""
+    cat = Catalog.load(args.data)
+    real_stats = Catalog.load(args.stats) if args.stats else cat
+    level = args.level
+    layout = codegen.layout_for(codegen.Options(level), None)
+    pairs = bench.query_set(cat, args.queries or ["q6"], args.variants, args.seed)
+    stale = []
+    if args.stats:
+        stale.append(f"statistics from {real_stats.path} ({real_stats.order} order)")
+    if args.drift:
+        stale.append(f"min/max widened by up to {args.drift:.0%} per side (seed {args.stats_seed})")
+    print(f"data: {cat.n:,} rows in {cat.order} order, level {level}"
+          f"{', block skip' if args.zone else ''}")
+    print("planner statistics: " + ("; ".join(stale) if stale else "up to date"))
+    records = []
+    for name, sql in pairs:
+        bound = sqlfront.bind(sql, cat)
+        stats = real_stats
+        if args.drift:
+            stats = regret.drifted_stats(real_stats, bound.filter_columns, args.drift,
+                                         args.stats_seed)
+        rows = regret.regret(bound, cat, stats, args.zone, level, layout, name)
+        records += rows
+        if args.verbose:
+            for r in rows:
+                print(f"{name:<18}{r['order']:<12}{r['stage_order']:<52}"
+                      f"thread {r['thread_bits']:7.2f} (+{r['thread_regret']:.2f})  "
+                      f"warp {r['warp_bits']:7.2f} (+{r['warp_regret']:.2f})")
+    print(regret.format_summary(regret.summarize(records)))
+    if args.out:
+        with open(args.out, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=list(records[0]))
+            writer.writeheader()
+            writer.writerows(records)
+        print(f"wrote {args.out}")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="packedjit", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -238,6 +278,21 @@ def main(argv=None) -> int:
     p.add_argument("--repeats", type=int, default=5)
     p.add_argument("--out", help="CSV file to write")
     p.set_defaults(func=cmd_bench)
+
+    p = sub.add_parser("regret", help="compare planner orders with the best of all orders")
+    p.add_argument("--data", required=True)
+    p.add_argument("--queries", nargs="+", choices=sorted(queries.TPCH), help="default: q6")
+    p.add_argument("--variants", action="store_true", help="add the Q6 variants (E1)")
+    p.add_argument("--seed", type=int, default=0, help="seed for the Q6 variants")
+    p.add_argument("--level", choices=codegen.LEVELS, default="C")
+    p.add_argument("--zone", action="store_true", help="include block skipping")
+    p.add_argument("--stats", help="plan with this catalog's statistics (stale zone maps)")
+    p.add_argument("--drift", type=float, default=0.0,
+                   help="widen filter columns' min/max by up to this fraction per side")
+    p.add_argument("--stats-seed", type=int, default=0, help="seed for --drift")
+    p.add_argument("--verbose", action="store_true", help="print every query and order")
+    p.add_argument("--out", help="CSV file to write")
+    p.set_defaults(func=cmd_regret)
 
     args = parser.parse_args(argv)
     try:

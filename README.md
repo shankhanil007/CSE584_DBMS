@@ -42,6 +42,8 @@ packedjit fuzz --data data/sf0.1 --count 50                   # random queries a
 packedjit bench --data data/sf0.1 --suite planner --variants --out planner.csv   # E1
 packedjit bench --data data/sf0.1 --suite levels --out levels.csv                # specialization matrix
 packedjit bench --data data/sf0.1 --suite cache --count 20 --out cache.csv       # E3
+packedjit regret --data data/sf0.1 --variants --zone --out regret.csv             # planner vs. best of all orders
+packedjit regret --data data/sf0.1_shuffled --stats data/sf0.1_sorted --drift 0.5  # stale statistics
 ```
 
 `query`, `fuzz` and `bench` take `--backend`:
@@ -95,7 +97,9 @@ depend on row order.
 | `packedjit/fuzz.py` | Random-query tester (15 configurations per query, planner included). |
 | `packedjit/variants.py` | Q6 variants: 1 to 5 filters, 1% to 90% pass rate (experiment E1). |
 | `packedjit/bench.py` | Experiment suites (levels, planner, cache) and CSV output. |
+| `packedjit/regret.py` | Planner regret: tries every filter order, counts exactly what each reads, and compares the planner's choice with the best; can plan with stale statistics (`--drift`, `--stats`). |
 | `packedjit/queries.py` | TPC-H queries 1 and 6. |
+| `scripts/duckdb_baseline.py` | DuckDB CPU timing of Q6 and Q1 (E2 baseline): 5 warm-ups, 25 runs, median. |
 | `prototype/` | The midterm planner prototype, its recorded outputs, and the hand-written GPU benchmark `benchmark_gpu.cu`. See `prototype/README.md`. |
 | `scripts/run_gpu.sh` | Everything to run on a GPU machine, in order. |
 | `scripts/greatlakes.sbatch` | Slurm job that runs `run_gpu.sh` on Great Lakes (untested). |
