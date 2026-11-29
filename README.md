@@ -1,15 +1,18 @@
 # packedjit
 
 A query compiler that generates fused GPU kernels reading bit-packed columns
-directly. Course project for CSE 584, Fall 2026. **Start with
+directly, with an encoding-aware planner that decides filter order, packed
+comparisons, late unpacking and block skipping from catalog facts. Course
+project for CSE 584, Fall 2026. **Start with
 [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md)**: the complete, current briefing
 (spec, status, results, next steps). [HANDOFF.md](HANDOFF.md) is the older
 October plan.
 
-**Status.** Everything except the GPU launch path runs and is tested on a
-laptop without a GPU. `packedjit/gpu.py` and `scripts/greatlakes.sbatch` have
-never been run: no NVIDIA GPU was available when they were written. No
-performance result exists yet.
+**Status.** Everything runs and is tested on a laptop without a GPU (260
+tests). The GPU path (`packedjit/gpu.py`) is tested against a CuPy stand-in
+and every generated kernel type-checks as CUDA with clang, but **nothing has
+run on a real GPU yet**. To do that, run `scripts/run_gpu.sh` on a GPU
+machine (see "First run on a GPU").
 
 ## Setup
 
@@ -17,23 +20,28 @@ performance result exists yet.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e '.[dev]'
-pytest                      # about 40 seconds; needs a C++ compiler (clang or gcc)
+pytest                      # about 70 seconds; needs a C++ compiler (clang or gcc)
 ```
 
 On a GPU machine, also install the CuPy wheel that matches its CUDA version,
-for example `pip install cupy-cuda12x`.
+for example `pip install cupy-cuda12x`. An RTX 50-series (Blackwell) GPU
+needs CUDA 12.8 or newer and a recent CuPy release.
 
 ## Use
 
 ```sh
-packedjit prepare --sf 0.1 --out data/sf0.1     # generate TPC-H lineitem and encode it
-packedjit info --data data/sf0.1                # widths, bases and sizes per column
-packedjit query --data data/sf0.1 --tpch q6 --check
-packedjit query --data data/sf0.1 --check --sql \
-    "select l_shipmode, count(*) from lineitem where l_tax < 0.05 group by l_shipmode"
-packedjit show-code --data data/sf0.1 --tpch q6 --level C --encoded --late
-packedjit fuzz --data data/sf0.1 --count 50     # random queries against DuckDB
-packedjit bench --data data/sf0.1 --out results.csv
+packedjit prepare --sf 0.1 --out data/sf0.1                   # TPC-H lineitem, encoded
+packedjit prepare --sf 0.1 --out data/sf0.1_sorted --order sorted:l_shipdate
+packedjit prepare --sf 0.1 --out data/sf0.1_shuffled --order shuffled
+packedjit info --data data/sf0.1                              # widths, bases, sizes per column
+packedjit plan --data data/sf0.1 --tpch q6 --zone             # the planner's choices, and what each order reads
+packedjit query --data data/sf0.1 --tpch q6 --check --encoded --late --plan warp --merge --zone --count
+packedjit show-code --data data/sf0.1 --tpch q6 --encoded --late --plan warp --merge
+packedjit variants --data data/sf0.1                          # the Q6 variants used by E1
+packedjit fuzz --data data/sf0.1 --count 50                   # random queries against DuckDB
+packedjit bench --data data/sf0.1 --suite planner --variants --out planner.csv   # E1
+packedjit bench --data data/sf0.1 --suite levels --out levels.csv                # specialization matrix
+packedjit bench --data data/sf0.1 --suite cache --count 20 --out cache.csv       # E3
 ```
 
 `query`, `fuzz` and `bench` take `--backend`:
@@ -48,53 +56,91 @@ packedjit bench --data data/sf0.1 --out results.csv
 
 ## What the generator can vary
 
-| Flag | Meaning |
-|---|---|
-| `--level P` | Plain: uncompressed arrays. The baseline. |
-| `--level A` | Width and base are read from metadata arrays while the kernel runs. `--layout uniform` or `chunked`. |
-| `--level C` | Width and base are written into the kernel source as constants. |
-| `--encoded` | Compare packed values with a pre-shifted constant, without adding the base back. Level C only. |
-| `--late` | Unpack the filter columns first, and the rest only for rows that pass. |
-| `--const-args` | Pass WHERE constants as kernel arguments, so one compiled kernel serves many constants. |
+| Flag | Meaning | Planner rule |
+|---|---|---|
+| `--level P` | Plain: uncompressed arrays. The baseline. | |
+| `--level A` | Width and base read from metadata arrays while the kernel runs. `--layout uniform` or `chunked`. | |
+| `--level C` | Width and base written into the kernel source as constants. | |
+| `--plan sql\|selectivity\|rank\|warp` | Test range filters one at a time ("stages"), unpacking each column just before its test, in this order: query order, most selective first, cheapest per thread, or cheapest per warp (from zone maps). `off` (default) tests the whole WHERE at once. | ① |
+| `--merge` | Test `lo <= x <= hi` as one unsigned comparison. Needs `--plan`. | ② |
+| `--encoded` | Compare packed codes with pre-shifted constants, never adding the base back. Level C only. | ③ |
+| `--late` | Unpack non-filter columns only for rows that pass. | ④ |
+| `--zone` | Skip a whole chunk when its min/max shows no row can pass. Needs `--plan`. | ⑤ |
+| `--const-args` | Pass WHERE constants as kernel arguments, so one compiled kernel serves many constants. | |
+| `--count` | Count the values each column unpacks (instrumentation). | |
 
 Level B (a `switch` over pre-built unpackers) is not implemented.
+
+`prepare --order` stores the rows in TPC-H order (default), sorted by a
+column, or shuffled, so experiments can see how row order changes warp-level
+work and block skipping. DuckDB's copy keeps TPC-H order; answers do not
+depend on row order.
 
 ## How the code is organised
 
 | File | Role |
 |---|---|
-| `bitpack.py` | Pack and unpack integers of 0 to 32 bits into 64-bit words. |
-| `encoder.py` | Choose base and width, per column or per chunk. Dictionaries. |
-| `catalog.py` | Encoded columns on disk: `catalog.json` plus `.npy` files. |
-| `data.py` | Generate TPC-H with DuckDB and export `lineitem` as integers. |
-| `sqlfront.py` | Parse SQL (sqlglot), bind to the catalog, fold constants, track decimal scale. |
-| `codegen.py` | Generate the kernel source. |
-| `twin.py` | Compile that source as C++ with a small CUDA shim and run it on the CPU. |
-| `numpy_ref.py` | Independent reference executor. |
-| `gpu.py` | CuPy runtime. **Untested.** |
-| `result.py` | Turn raw accumulators into rows; compare rows with DuckDB. |
-| `engine.py` | Run one query on a chosen backend. |
-| `fuzz.py` | Random-query tester. |
-| `bench.py` | Experiment matrix and CSV output. |
-| `queries.py` | TPC-H queries 1 and 6. |
+| `packedjit/bitpack.py` | Pack and unpack integers of 0 to 32 bits into 64-bit words. |
+| `packedjit/encoder.py` | Choose base and width, per column or per chunk. Dictionaries. |
+| `packedjit/catalog.py` | Encoded columns on disk: `catalog.json` plus `.npy` files, including per-chunk min/max (zone maps). |
+| `packedjit/data.py` | Generate TPC-H with DuckDB, export `lineitem` as integers, apply a row order. |
+| `packedjit/sqlfront.py` | Parse SQL (sqlglot), bind to the catalog, fold constants, track decimal scale, refuse sums that could overflow 64 bits. |
+| `packedjit/planner.py` | The encoding-aware planner: range stages, orders, cost models, and an exact count of what a kernel reads (per thread and per warp). |
+| `packedjit/codegen.py` | Generate the kernel source. |
+| `packedjit/twin.py` | Compile that source as C++ with a small CUDA shim and run it on the CPU. |
+| `packedjit/numpy_ref.py` | Independent reference executor. |
+| `packedjit/gpu.py` | CuPy runtime: NVRTC compile, cache, transfer, launch, CUDA-event timing. **Not yet run on a GPU.** |
+| `packedjit/result.py` | Turn raw accumulators into rows; compare rows with DuckDB. |
+| `packedjit/engine.py` | Run one query or kernel on a chosen backend. |
+| `packedjit/fuzz.py` | Random-query tester (15 configurations per query, planner included). |
+| `packedjit/variants.py` | Q6 variants: 1 to 5 filters, 1% to 90% pass rate (experiment E1). |
+| `packedjit/bench.py` | Experiment suites (levels, planner, cache) and CSV output. |
+| `packedjit/queries.py` | TPC-H queries 1 and 6. |
+| `prototype/` | The midterm planner prototype, its recorded outputs, and the hand-written GPU benchmark `benchmark_gpu.cu`. See `prototype/README.md`. |
+| `scripts/run_gpu.sh` | Everything to run on a GPU machine, in order. |
+| `scripts/greatlakes.sbatch` | Slurm job that runs `run_gpu.sh` on Great Lakes (untested). |
+| `tools/cuda_stub/` | Minimal CUDA declarations so clang can type-check CUDA code without the SDK. |
+| `tests/fake_cupy.py` | CuPy stand-in that runs `gpu.py`'s kernels on the CPU twin, for tests. |
 
 Everything is an integer inside the engine: dates are days since 1970-01-01,
 decimals are scaled integers (`0.06` at scale 2 is `6`), and low-cardinality
 strings are codes into a sorted dictionary.
 
+## What is verified without a GPU
+
+- Every configuration's answer against DuckDB, on the CPU twin (TPC-H Q1, Q6,
+  Q6 variants, random queries; scale factors 0.01 in tests, 1 by hand).
+- The kernel's own unpack counters against `planner.simulate`, and the
+  simulation against the midterm prototype's numbers.
+- `gpu.py`'s argument order, scalar sizes, buffers, counters and result
+  decoding, against `tests/fake_cupy.py`.
+- That every generated kernel and `prototype/benchmark_gpu.cu` type-check as
+  CUDA (clang's CUDA front end, `tests/test_cuda_syntax.py`).
+
+Not verified: CuPy, NVRTC, the GPU itself, and every timing.
+
 ## First run on a GPU
 
-1. `packedjit fuzz --data <dir> --backend cuda --count 50`. This is the first
-   time `gpu.py` executes, so expect to fix things in it. The kernel source
-   itself is the same text the twin already tests.
-2. `packedjit bench --data <dir> --backend cuda --out results.csv`.
-3. On Great Lakes, fill in the account name in `scripts/greatlakes.sbatch` and
-   check the partition and module names first.
+```sh
+git clone https://github.com/shankhanil007/CSE584_DBMS.git && cd CSE584_DBMS
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e '.[dev]' cupy-cuda12x
+scripts/run_gpu.sh 1          # then scripts/run_gpu.sh 10
+git add -f results/gpu-*/     # results/ is ignored by default
+```
+
+`run_gpu.sh` runs the CPU tests, prepares the data in three row orders,
+checks Q6, Q1 and 50 random queries on the GPU against DuckDB (stopping at the
+first mismatch), then runs the experiments and the prototype benchmark.
+`prepare` downloads DuckDB's TPC-H extension the first time; on a cluster
+without internet on compute nodes, run `prepare` once on a login node.
 
 ## Known limits
 
 - One table, no joins, no NULLs, no variable-length strings (`l_comment` is skipped).
 - Values wider than 32 bits after subtracting the base are not supported.
 - `GROUP BY` works on columns with a small value range (dictionary columns, flags, small integers).
-- Sums are 64-bit. TPC-H query 1's `sum_charge` is expected to fit at scale factor 10 but has not been tried there.
+- Sums are 64-bit. A query whose sum or arithmetic could exceed 64 bits on the
+  loaded data (bounded from catalog min/max) is refused, not answered wrongly.
+  TPC-H Q1 is safe up to about 81 million rows (SF 13).
 - Timings from the `twin` backend come from a sequential CPU loop. They show the harness works and are not results.

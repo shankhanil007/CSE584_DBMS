@@ -19,16 +19,25 @@ def gpu_runtime():
     return _gpu
 
 
+def run_kernel(kernel: codegen.Kernel, bound, cat: Catalog, backend: str,
+               layout: str | None = None, counters=None):
+    """Run a generated kernel on the twin or the GPU; return the raw result."""
+    if backend == "twin":
+        return twin.run(kernel, bound, cat, layout, counters=counters)
+    if backend == "cuda":
+        raw, _ = gpu_runtime().run(kernel, bound, cat, layout, counters=counters)
+        return raw
+    raise ValueError(f"kernel backend must be 'twin' or 'cuda', got {backend!r}")
+
+
 def run_query(sql: str, cat: Catalog, backend: str = "twin",
               options: codegen.Options = codegen.Options(), layout: str | None = None):
     """Return ``(bound query, result rows)``."""
     bound = sqlfront.bind(sql, cat)
     if backend == "numpy":
         raw = numpy_ref.execute(bound, cat, layout or "uniform")
-    elif backend == "twin":
-        raw = twin.run(codegen.generate(bound, cat, options), bound, cat, layout)
-    elif backend == "cuda":
-        raw, _ = gpu_runtime().run(codegen.generate(bound, cat, options), bound, cat, layout)
+    elif backend in ("twin", "cuda"):
+        raw = run_kernel(codegen.generate(bound, cat, options, layout), bound, cat, backend, layout)
     else:
         raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}")
     return bound, result.finalize(bound, raw, cat)

@@ -2,6 +2,17 @@
 
 ``prepare`` writes a directory holding the encoded columns (see catalog.py)
 and ``source.duckdb``, the same rows in DuckDB, used for reference answers.
+
+Row order. The encoded columns can be stored in one of three orders, so that
+experiments can see how clustering changes warp-level work and block skipping:
+
+- ``tpch``             the order dbgen writes (by order key; the default)
+- ``sorted:<column>``  sorted by one column (stable, so ties keep TPC-H order)
+- ``shuffled[:seed]``  a random permutation (seed 42 by default)
+
+Only the encoded columns are reordered. ``source.duckdb`` keeps the TPC-H
+order; reference answers do not depend on row order, since every supported
+query aggregates.
 """
 
 from __future__ import annotations
@@ -81,9 +92,44 @@ def export_table(con, table: str) -> tuple[dict, dict[str, str]]:
     return raw, skipped
 
 
+def parse_order(order: str) -> tuple[str, str | int | None]:
+    """Split an order name into its kind and argument, checking the syntax."""
+    if order == "tpch":
+        return "tpch", None
+    kind, _, arg = order.partition(":")
+    if kind == "sorted" and arg:
+        return "sorted", arg
+    if kind == "shuffled":
+        try:
+            return "shuffled", int(arg) if arg else 42
+        except ValueError:
+            pass
+    raise ValueError(f"row order must be 'tpch', 'sorted:<column>' or 'shuffled[:seed]', got {order!r}")
+
+
+def reorder(raw: dict, order: str) -> tuple[dict, str]:
+    """Apply a row order to exported columns. Returns the columns and the
+    canonical order name stored in the catalog."""
+    kind, arg = parse_order(order)
+    if kind == "tpch":
+        return raw, "tpch"
+    n = len(next(iter(raw.values()))[2]) if raw else 0
+    if kind == "sorted":
+        if arg not in raw:
+            raise ValueError(f"cannot sort by {arg!r}: not an exported column")
+        perm = np.argsort(raw[arg][2], kind="stable")
+        name = f"sorted:{arg}"
+    else:
+        perm = np.random.default_rng(arg).permutation(n)
+        name = f"shuffled:{arg}"
+    return {c: (k, s, v[perm], d) for c, (k, s, v, d) in raw.items()}, name
+
+
 def prepare(out_dir, sf: float, table: str = "lineitem",
-            chunk_shift: int = catalog_mod.DEFAULT_CHUNK_SHIFT) -> catalog_mod.Catalog:
+            chunk_shift: int = catalog_mod.DEFAULT_CHUNK_SHIFT,
+            order: str = "tpch") -> catalog_mod.Catalog:
     """Generate TPC-H, then export and encode one table into ``out_dir``."""
+    parse_order(order)  # fail before the slow part
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     con = generate_tpch(out_dir / SOURCE_DB, sf)
@@ -91,7 +137,8 @@ def prepare(out_dir, sf: float, table: str = "lineitem",
         raw, skipped = export_table(con, table)
     finally:
         con.close()
-    return catalog_mod.build(out_dir, table, raw, chunk_shift, skipped)
+    raw, order = reorder(raw, order)
+    return catalog_mod.build(out_dir, table, raw, chunk_shift, skipped, order)
 
 
 def connect_source(cat: catalog_mod.Catalog) -> duckdb.DuckDBPyConnection:

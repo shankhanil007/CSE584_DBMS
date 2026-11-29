@@ -2,7 +2,7 @@
 
 import csv
 
-from packedjit import bench, cli, fuzz
+from packedjit import bench, cli, fuzz, result, sqlfront, variants
 
 
 def test_random_queries_match_duckdb(cat):
@@ -50,3 +50,55 @@ def test_cli(cat, capsys):
     assert "l_extendedprice" in capsys.readouterr().out
     assert cli.main(["query", "--data", data_dir, "--sql", "select * from lineitem"]) == 2
     assert cli.main(["query", "--data", data_dir, "--tpch", "q6", "--level", "A", "--encoded"]) == 2
+
+
+def test_planner_suite_on_twin(cat):
+    records = bench.run_matrix(cat, "twin", ["q6"], bench.planner_configs(), repeats=1)
+    assert len(records) == len(bench.planner_configs()) and all(r["correct"] for r in records)
+    by = {r["config"]: r for r in records}
+    assert by["C/uniform"]["values_per_row"] == 4.0  # naive: every column, every row
+    assert by["C+late+plan:warp/uniform"]["values_per_row"] < 1.5
+    assert by["C+late+plan:rank/uniform"]["stage_order"].startswith("l_discount")
+    assert by["P/plain"]["thread_bits_per_row"] == 128.0
+    assert {r["pass_rate"] for r in records} == {records[0]["pass_rate"]}
+
+
+def test_cache_suite_on_twin(cat):
+    records = bench.run_cache(cat, "twin", count=6, seed=1)
+    assert all(r["correct"] for r in records)
+    hits = {m: sum(r["hit"] for r in records if r["mode"] == m) for m in ("no cache", "cache", "cache + const args")}
+    assert hits["no cache"] == 0
+    assert hits["cache + const args"] > hits["cache"]
+    assert "cache + const args" in bench.format_table(records)
+
+
+def test_q6_variants(cat, duck):
+    vs = variants.q6_variants(cat)
+    assert len(vs) == len(variants.FILTER_COUNTS) * len(variants.PASS_RATES)
+    assert vs == variants.q6_variants(cat)  # reproducible
+    for v in vs:
+        bound = sqlfront.bind(v.sql, cat)
+        assert bound.where is not None
+    # A sample runs through the planner and matches DuckDB.
+    records = bench.run_matrix(cat, "twin", [], bench.planner_configs()[-2:], 1, with_variants=True)
+    assert all(r["correct"] for r in records)
+    one_filter_1pct = next(r for r in records if r["query"] == "q6v_1f_1pct")
+    assert one_filter_1pct["pass_rate"] < 0.03
+
+
+def test_cli_planner_commands(cat, sorted_cat, capsys):
+    d = str(cat.path)
+    assert cli.main(["plan", "--data", d, "--tpch", "q6"]) == 0
+    out = capsys.readouterr().out
+    assert "stage 1" in out and "rank" in out and "bits/row warp" in out
+    assert cli.main(["plan", "--data", str(sorted_cat.path), "--tpch", "q6", "--zone"]) == 0
+    assert "zone maps can skip chunks on: l_shipdate" in capsys.readouterr().out
+    assert cli.main(["query", "--data", d, "--tpch", "q6", "--check", "--encoded", "--late",
+                     "--plan", "warp", "--merge", "--zone", "--count"]) == 0
+    captured = capsys.readouterr()
+    assert "1193053.2253" in captured.out and "l_extendedprice" in captured.err
+    assert cli.main(["show-code", "--data", d, "--tpch", "q6", "--plan", "rank", "--merge"]) == 0
+    assert "unsigned long long" in capsys.readouterr().out
+    assert cli.main(["variants", "--data", d]) == 0
+    assert "q6v_5f_90pct" in capsys.readouterr().out
+    assert cli.main(["query", "--data", d, "--tpch", "q6", "--merge"]) == 2  # needs --plan

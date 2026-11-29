@@ -6,6 +6,11 @@ Every column is stored three ways so that all experiments read the same rows:
 - ``<col>.uniform.npy``       packed words, one base and width for the column
 - ``<col>.chunked.npy``       packed words, base and width per chunk
 - ``<col>.chunked.meta.npy``  the per-chunk ``[word offset, base, width]``
+- ``<col>.zone.npy``          the per-chunk ``[min, max]`` (a zone map), used by
+                              the planner to estimate costs and to skip blocks
+
+Catalogs written before zone maps existed still load: the zone map is then
+computed from the plain values on first use.
 """
 
 from __future__ import annotations
@@ -53,6 +58,7 @@ class Catalog:
     chunk_shift: int
     columns: dict[str, Column]
     skipped: dict[str, str] = field(default_factory=dict)  # column -> reason
+    order: str = "tpch"  # row order: "tpch", "sorted:<column>" or "shuffled:<seed>"
     _cache: dict = field(default_factory=dict, repr=False, compare=False)
 
     # -- loading -----------------------------------------------------------
@@ -62,7 +68,8 @@ class Catalog:
         path = Path(path)
         doc = json.loads((path / CATALOG_FILE).read_text())
         columns = {c["name"]: Column(**c) for c in doc["columns"]}
-        return cls(path, doc["table"], doc["n"], doc["chunk_shift"], columns, doc.get("skipped", {}))
+        return cls(path, doc["table"], doc["n"], doc["chunk_shift"], columns,
+                   doc.get("skipped", {}), doc.get("order", "tpch"))
 
     def save(self) -> None:
         doc = {
@@ -71,6 +78,7 @@ class Catalog:
             "chunk_shift": self.chunk_shift,
             "columns": [asdict(c) for c in self.columns.values()],
             "skipped": self.skipped,
+            "order": self.order,
         }
         (self.path / CATALOG_FILE).write_text(json.dumps(doc, indent=2) + "\n")
 
@@ -107,6 +115,23 @@ class Catalog:
             self._cache[key] = encoder.uniform_as_chunks(col.n, col.base, col.width, self.chunk_shift)
         return self._cache[key]
 
+    def zone(self, name: str) -> np.ndarray:
+        """Per-chunk ``[min, max]`` of a column, int64 of shape ``(nchunks, 2)``."""
+        key = ("zone", name)
+        if key not in self._cache:
+            col = self.column(name).name
+            path = self.path / f"{col}.zone.npy"
+            if path.exists():
+                self._cache[key] = np.load(path)
+            else:
+                self._cache[key] = zone_map(self.plain(col), self.chunk_shift)
+        return self._cache[key]
+
+    @property
+    def nchunks(self) -> int:
+        rows = 1 << self.chunk_shift
+        return max((self.n + rows - 1) // rows, 1)
+
     def decode(self, name: str, layout: str = "uniform") -> np.ndarray:
         """Logical int64 values of a column, read through the given layout."""
         col = self.column(name)
@@ -131,8 +156,23 @@ class Catalog:
         raise ValueError(f"unknown layout {layout!r}")
 
 
+def zone_map(values: np.ndarray, chunk_shift: int) -> np.ndarray:
+    """Minimum and maximum of every chunk of ``2**chunk_shift`` rows."""
+    rows = 1 << chunk_shift
+    n = values.size
+    nchunks = max((n + rows - 1) // rows, 1)
+    out = np.zeros((nchunks, 2), dtype=np.int64)
+    if n == 0:
+        return out
+    starts = np.arange(0, n, rows)
+    v = values.astype(np.int64, copy=False)
+    out[: starts.size, 0] = np.minimum.reduceat(v, starts)
+    out[: starts.size, 1] = np.maximum.reduceat(v, starts)
+    return out
+
+
 def build(path, table: str, raw_columns: dict, chunk_shift: int = DEFAULT_CHUNK_SHIFT,
-          skipped: dict[str, str] | None = None) -> Catalog:
+          skipped: dict[str, str] | None = None, order: str = "tpch") -> Catalog:
     """Encode columns and write a catalog directory.
 
     ``raw_columns`` maps a column name to ``(kind, scale, int64 values,
@@ -163,8 +203,9 @@ def build(path, table: str, raw_columns: dict, chunk_shift: int = DEFAULT_CHUNK_
         np.save(path / f"{name}.uniform.npy", words)
         np.save(path / f"{name}.chunked.npy", cwords)
         np.save(path / f"{name}.chunked.meta.npy", cmeta)
+        np.save(path / f"{name}.zone.npy", zone_map(values, chunk_shift))
         columns[name] = Column(name, kind, scale, values.size, lo, hi, base, width, dtype, dictionary)
 
-    cat = Catalog(path, table, n or 0, chunk_shift, columns, skipped or {})
+    cat = Catalog(path, table, n or 0, chunk_shift, columns, skipped or {}, order)
     cat.save()
     return cat

@@ -1,27 +1,47 @@
-"""Experiment matrix and CSV output.
+"""Experiment harness and CSV output.
 
-Runs every (query, configuration) pair on one backend and records code
-generation time, compile time, run times, device bytes and correctness
-against DuckDB.
+Three suites:
 
-On the "twin" backend the numbers only show that the harness works: compile
-time is clang's, and run time is a sequential CPU loop. Only the "cuda"
-backend produces results for the report, and that path is untested (gpu.py).
+- ``levels``   the October matrix: plain against levels A and C, with the
+               encoded-predicate, late-unpack and const-args flags.
+- ``planner``  experiment E1: the planner's five rules switched on one at a
+               time, every filter order, plain against packed, and level A
+               against level C with every rule on (specialization).
+- ``cache``    experiment E3: a stream of Q6 queries with different
+               constants, run with no kernel cache, with a cache keyed by
+               kernel source, and with the cache plus constants passed as
+               kernel arguments.
+
+Every record of the first two suites also carries the exact unpack counts
+from planner.simulate (values and bits read per row, per thread and per
+warp). These do not depend on the hardware, so they are results even on the
+``twin`` backend. Timings are results only on the ``cuda`` backend: on the
+twin, compile time is the C++ compiler's and run time is a sequential CPU
+loop.
 """
 
 from __future__ import annotations
 
 import csv
+import random
 import statistics
 import time
 from dataclasses import dataclass
 
-from . import codegen, data, engine, queries, result, sqlfront, twin
+from . import codegen, data, engine, planner, queries, result, sqlfront, twin, variants
 from .catalog import Catalog
+from .codegen import Options
 
-FIELDS = ["query", "backend", "config", "level", "layout", "encoded_predicates", "late_unpack",
-          "const_args", "rows", "codegen_ms", "compile_ms", "run_ms_min", "run_ms_median",
+SUITES = ("levels", "planner", "cache")
+
+FIELDS = ["query", "backend", "data_order", "config", "level", "layout", "encoded_predicates",
+          "late_unpack", "const_args", "plan", "merge_ranges", "zone_skip", "stage_order",
+          "rows", "pass_rate", "values_per_row", "thread_bits_per_row", "warp_bits_per_row",
+          "chunks_skipped_pct", "codegen_ms", "compile_ms", "run_ms_min", "run_ms_median",
           "repeats", "data_bytes", "signature", "correct"]
+
+CACHE_FIELDS = ["query", "backend", "data_order", "mode", "index", "hit", "compile_ms", "run_ms",
+                "total_ms", "signature", "correct"]
 
 
 @dataclass(frozen=True)
@@ -37,7 +57,7 @@ class Config:
 
 def default_configs() -> list[Config]:
     """Baseline, both levels on identical bytes, and each optimization alone and together."""
-    opt = codegen.Options
+    opt = Options
     return [
         Config(opt("P")),
         Config(opt("P", late_unpack=True)),
@@ -53,10 +73,30 @@ def default_configs() -> list[Config]:
     ]
 
 
+def planner_configs() -> list[Config]:
+    """E1: each rule added in turn, every order, and the comparisons around them."""
+    every = dict(late_unpack=True, plan="warp", merge_ranges=True, zone_skip=True)
+    return [
+        Config(Options("P")),  # plain columns, no rules
+        Config(Options("P", **every)),  # plain columns, every rule that applies
+        Config(Options("C")),  # packed, no rules (the naive kernel)
+        Config(Options("C", late_unpack=True)),  # rule 4 alone
+        Config(Options("C", late_unpack=True, plan="sql")),  # staged, query order
+        Config(Options("C", late_unpack=True, plan="selectivity")),  # midterm prototype's order
+        Config(Options("C", late_unpack=True, plan="rank")),  # per-thread cost order
+        Config(Options("C", late_unpack=True, plan="warp")),  # rules 1 and 4
+        Config(Options("C", True, True, plan="warp")),  # + rule 3
+        Config(Options("C", True, True, plan="warp", merge_ranges=True)),  # + rule 2
+        Config(Options("C", True, **every)),  # + rule 5: all five
+        Config(Options("A", **every), "uniform"),  # all rules, encoding read at run time
+    ]
+
+
 def _measure(backend: str, kernel, bound, cat, layout, repeats: int):
     """Return ``(raw result, compile seconds, [run seconds])``."""
     if backend == "twin":
-        _, compile_s = twin.build(kernel)
+        compile_s = twin.compile_seconds(kernel)
+        twin.build(kernel)  # load it now, so no run below includes a compile
         runs = []
         for _ in range(repeats):
             start = time.perf_counter()
@@ -72,34 +112,56 @@ def _measure(backend: str, kernel, bound, cat, layout, repeats: int):
     raise ValueError(f"bench backend must be 'twin' or 'cuda', got {backend!r}")
 
 
+def query_set(cat: Catalog, names=None, with_variants: bool = False, seed: int = 0) -> list[tuple[str, str]]:
+    """``(name, sql)`` pairs: TPC-H queries and, optionally, the Q6 variants."""
+    names = list(names or queries.TPCH)
+    out = [(n, queries.TPCH[n]) for n in names]
+    if with_variants:
+        out += [(v.name, v.sql) for v in variants.q6_variants(cat, seed=seed)]
+    return out
+
+
 def run_matrix(cat: Catalog, backend: str = "twin", query_names=None, configs=None,
-               repeats: int = 5) -> list[dict]:
-    """Run the matrix and return one record per (query, configuration)."""
-    query_names = list(query_names or queries.TPCH)
+               repeats: int = 5, with_variants: bool = False, seed: int = 0) -> list[dict]:
+    """Run every (query, configuration) pair and return one record each."""
     configs = configs or default_configs()
     records = []
     con = data.connect_source(cat)
     try:
-        for name in query_names:
-            sql = queries.TPCH[name]
+        for name, sql in query_set(cat, query_names, with_variants, seed):
             expected = con.execute(sql).fetchall()
             for cfg in configs:
+                opt = cfg.options
+                layout = codegen.layout_for(opt, cfg.layout)
                 start = time.perf_counter()
                 bound = sqlfront.bind(sql, cat)
-                kernel = codegen.generate(bound, cat, cfg.options)
+                kernel = codegen.generate(bound, cat, opt, layout)
                 codegen_s = time.perf_counter() - start
                 raw, compile_s, runs = _measure(backend, kernel, bound, cat, cfg.layout, repeats)
                 rows = result.finalize(bound, raw, cat)
+                work = planner.simulate(bound, cat, kernel.plan, opt.late_unpack, opt.zone_skip,
+                                        opt.level, layout)
+                stage_order = ">".join(kernel.plan.stage_columns) if kernel.plan else ""
                 records.append({
                     "query": name,
                     "backend": backend,
+                    "data_order": cat.order,
                     "config": cfg.label,
-                    "level": cfg.options.level,
-                    "layout": codegen.layout_for(cfg.options, cfg.layout),
-                    "encoded_predicates": int(cfg.options.encoded_predicates),
-                    "late_unpack": int(cfg.options.late_unpack),
-                    "const_args": int(cfg.options.const_args),
+                    "level": opt.level,
+                    "layout": layout,
+                    "encoded_predicates": int(opt.encoded_predicates),
+                    "late_unpack": int(opt.late_unpack),
+                    "const_args": int(opt.const_args),
+                    "plan": opt.plan,
+                    "merge_ranges": int(opt.merge_ranges),
+                    "zone_skip": int(opt.zone_skip),
+                    "stage_order": stage_order,
                     "rows": cat.n,
+                    "pass_rate": round(work.passed / cat.n, 6) if cat.n else 0.0,
+                    "values_per_row": round(work.values_per_row, 4),
+                    "thread_bits_per_row": round(work.thread_bits_per_row, 4),
+                    "warp_bits_per_row": round(work.warp_bits_per_row, 4),
+                    "chunks_skipped_pct": round(100 * work.chunks_skipped / work.nchunks, 2),
                     "codegen_ms": round(codegen_s * 1e3, 4),
                     "compile_ms": round(compile_s * 1e3, 4),
                     "run_ms_min": round(min(runs) * 1e3, 4),
@@ -108,6 +170,76 @@ def run_matrix(cat: Catalog, backend: str = "twin", query_names=None, configs=No
                     "data_bytes": codegen.data_bytes(kernel, cat, cfg.layout),
                     "signature": kernel.signature,
                     "correct": int(result.rows_match(bound, rows, expected)),
+                })
+    finally:
+        con.close()
+    return records
+
+
+# -- E3: kernel cache -------------------------------------------------------------
+
+
+def cache_stream(count: int, seed: int = 0) -> list[str]:
+    """Q6 with different constants, as a stream of repeated query shapes."""
+    rng = random.Random(seed)
+    out = []
+    for _ in range(count):
+        year = rng.randint(1993, 1997)
+        disc = rng.randint(2, 9) / 100
+        qty = rng.randint(20, 30)
+        out.append(
+            "select sum(l_extendedprice * l_discount) as revenue from lineitem "
+            f"where l_shipdate >= date '{year}-01-01' and l_shipdate < date '{year + 1}-01-01' "
+            f"and l_discount between {disc - 0.01:.2f} and {disc + 0.01:.2f} and l_quantity < {qty}"
+        )
+    return out
+
+
+def _compile_seconds(backend: str, kernel) -> float:
+    if backend == "twin":
+        return twin.compile_seconds(kernel)
+    return engine.gpu_runtime().compile_seconds(kernel)
+
+
+def _run_once(backend: str, kernel, bound, cat) -> tuple:
+    if backend == "twin":
+        twin.build(kernel)  # load it first, so the run time excludes compiling
+        start = time.perf_counter()
+        raw = twin.run(kernel, bound, cat)
+        return raw, time.perf_counter() - start
+    raw, runs = engine.gpu_runtime().run(kernel, bound, cat)
+    return raw, runs[0]
+
+
+def run_cache(cat: Catalog, backend: str = "twin", count: int = 20, seed: int = 0) -> list[dict]:
+    """E3: the same stream with no cache, a source-keyed cache, and cache + const args.
+
+    A cache hit costs no compile time. Compile times are measured with a
+    fresh compile every time (no compiler-side cache).
+    """
+    stream = cache_stream(count, seed)
+    modes = [("no cache", False, False), ("cache", True, False), ("cache + const args", True, True)]
+    records = []
+    con = data.connect_source(cat)
+    try:
+        expected = [con.execute(sql).fetchall() for sql in stream]
+        for mode, use_cache, const_args in modes:
+            opt = Options("C", True, True, const_args, plan="warp", merge_ranges=True, zone_skip=True)
+            seen: set[str] = set()
+            for i, sql in enumerate(stream):
+                bound = sqlfront.bind(sql, cat)
+                kernel = codegen.generate(bound, cat, opt)
+                hit = use_cache and kernel.signature in seen
+                compile_s = 0.0 if hit else _compile_seconds(backend, kernel)
+                seen.add(kernel.signature)
+                raw, run_s = _run_once(backend, kernel, bound, cat)
+                rows = result.finalize(bound, raw, cat)
+                records.append({
+                    "query": "q6-stream", "backend": backend, "data_order": cat.order,
+                    "mode": mode, "index": i, "hit": int(hit),
+                    "compile_ms": round(compile_s * 1e3, 4), "run_ms": round(run_s * 1e3, 4),
+                    "total_ms": round((compile_s + run_s) * 1e3, 4), "signature": kernel.signature,
+                    "correct": int(result.rows_match(bound, rows, expected[i])),
                 })
     finally:
         con.close()
@@ -131,18 +263,37 @@ def break_even_runs(compile_ms: float, run_ms: float, other_compile_ms: float,
 
 
 def write_csv(records: list[dict], path) -> None:
+    fields = CACHE_FIELDS if records and "mode" in records[0] else FIELDS
     with open(path, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=FIELDS)
+        writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
         writer.writerows(records)
 
 
 def format_table(records: list[dict]) -> str:
-    header = f"{'query':<6}{'config':<26}{'codegen ms':>11}{'compile ms':>12}{'run ms':>10}{'MiB':>9}  ok"
+    if records and "mode" in records[0]:
+        return format_cache_table(records)
+    header = (f"{'query':<16}{'config':<40}{'vals/row':>9}{'bits/thr':>9}{'bits/warp':>10}"
+              f"{'compile ms':>11}{'run ms':>10}{'MiB':>8}  ok")
     lines = [header, "-" * len(header)]
     for r in records:
         lines.append(
-            f"{r['query']:<6}{r['config']:<26}{r['codegen_ms']:>11.2f}{r['compile_ms']:>12.1f}"
-            f"{r['run_ms_median']:>10.3f}{r['data_bytes'] / 2**20:>9.2f}  {'yes' if r['correct'] else 'NO'}"
+            f"{r['query']:<16}{r['config']:<40}{r['values_per_row']:>9.2f}{r['thread_bits_per_row']:>9.2f}"
+            f"{r['warp_bits_per_row']:>10.2f}{r['compile_ms']:>11.1f}{r['run_ms_median']:>10.3f}"
+            f"{r['data_bytes'] / 2**20:>8.2f}  {'yes' if r['correct'] else 'NO'}"
+        )
+    return "\n".join(lines)
+
+
+def format_cache_table(records: list[dict]) -> str:
+    header = f"{'mode':<22}{'queries':>8}{'hits':>6}{'compile ms':>12}{'run ms':>10}{'total ms':>11}  ok"
+    lines = [header, "-" * len(header)]
+    modes = list(dict.fromkeys(r["mode"] for r in records))
+    for m in modes:
+        rs = [r for r in records if r["mode"] == m]
+        lines.append(
+            f"{m:<22}{len(rs):>8}{sum(r['hit'] for r in rs):>6}{sum(r['compile_ms'] for r in rs):>12.1f}"
+            f"{sum(r['run_ms'] for r in rs):>10.2f}{sum(r['total_ms'] for r in rs):>11.1f}"
+            f"  {'yes' if all(r['correct'] for r in rs) else 'NO'}"
         )
     return "\n".join(lines)

@@ -98,3 +98,20 @@ def test_string_compared_with_date_column(cat):
 def test_rejects_queries_outside_the_subset(cat, sql):
     with pytest.raises(UnsupportedSQL):
         bind(sql, cat)
+
+
+def test_sums_that_could_overflow_64_bits_are_refused(tmp_path):
+    import numpy as np
+    import pytest
+
+    from packedjit import catalog, sqlfront
+
+    n = 1000
+    raw = {"big": ("int", 0, np.full(n, 2**31 - 1), None), "small": ("int", 0, np.arange(n), None)}
+    cat = catalog.build(tmp_path, "t", raw, chunk_shift=6)
+    sqlfront.bind("select sum(big * small) from t", cat)  # 2^31 * 1000 * 1000 rows fits
+    with pytest.raises(sqlfront.OverflowRisk):
+        sqlfront.bind("select sum(big * big * small) from t", cat)  # 2^62 * 1000 per row, times 1000 rows
+    with pytest.raises(sqlfront.OverflowRisk):
+        sqlfront.bind("select count(*) from t where big * big * big > 0", cat)  # one product overflows
+    assert issubclass(sqlfront.OverflowRisk, sqlfront.UnsupportedSQL)

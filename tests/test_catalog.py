@@ -50,3 +50,38 @@ def test_packed_is_smaller_than_plain(cat):
     # where the chunk metadata costs more than it saves.
     assert cat.nbytes("l_orderkey", "chunked") < cat.nbytes("l_orderkey", "uniform")
     assert cat.nbytes("l_discount", "chunked") > cat.nbytes("l_discount", "uniform")
+
+
+def test_zone_maps(cat):
+    from packedjit.catalog import zone_map
+
+    zone = cat.zone("l_shipdate")
+    assert zone.shape == (cat.nchunks, 2)
+    v = cat.decode("l_shipdate", "plain")
+    rows = 1 << cat.chunk_shift
+    for c in (0, 7, cat.nchunks - 1):
+        part = v[c * rows:(c + 1) * rows]
+        assert zone[c].tolist() == [part.min(), part.max()]
+    np.testing.assert_array_equal(zone_map(v, cat.chunk_shift), zone)
+    # A catalog written before zone maps existed computes them on first use.
+    (cat.path / "l_tax.zone.npy").rename(cat.path / "l_tax.zone.bak")
+    try:
+        np.testing.assert_array_equal(Catalog.load(cat.path).zone("l_tax"), zone_map(cat.plain("l_tax"), cat.chunk_shift))
+    finally:
+        (cat.path / "l_tax.zone.bak").rename(cat.path / "l_tax.zone.npy")
+
+
+def test_row_orders(cat, sorted_cat, tmp_path):
+    import pytest
+
+    from packedjit import data
+
+    assert cat.order == "tpch" and sorted_cat.order == "sorted:l_shipdate"
+    assert np.all(np.diff(sorted_cat.decode("l_shipdate")) >= 0)
+    for name in ("l_extendedprice", "l_returnflag"):  # same rows, different order
+        np.testing.assert_array_equal(np.sort(sorted_cat.decode(name)), np.sort(cat.decode(name)))
+    assert Catalog.load(sorted_cat.path).order == "sorted:l_shipdate"
+    for bad in ("sorted:", "shuffled:x", "random"):
+        with pytest.raises(ValueError):
+            data.parse_order(bad)
+    assert data.parse_order("shuffled") == ("shuffled", 42)

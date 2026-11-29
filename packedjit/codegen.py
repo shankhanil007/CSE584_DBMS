@@ -19,6 +19,17 @@ Options:
 - const_args: pass the constants of the WHERE clause as kernel arguments, so
   one compiled kernel serves the same query with different constants.
 
+Planner options (see planner.py for the five rules):
+
+- plan: "off" tests the whole WHERE clause at once, after unpacking every
+  filter column. Any other value ("sql", "selectivity", "rank", "warp") turns
+  range filters into stages: unpack one column, test it, drop the row, in
+  the order the planner chooses.
+- merge_ranges: test ``lo <= x <= hi`` as one unsigned comparison.
+- zone_skip: skip a whole chunk when its min/max cannot pass a stage.
+- count_unpacks: count, per column, the values each thread unpacks, and add
+  them to an extra ``cnt`` output. Instrumentation for the unpack counter.
+
 Level B (a switch over pre-built unpackers) is not implemented yet.
 """
 
@@ -29,11 +40,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import planner
 from .catalog import Catalog
 from .result import slot_identity
 from .sqlfront import Arith, BoolConst, BoundQuery, Cmp, Col, Const, Logic, Not
 
 LEVELS = ("P", "A", "C")
+PLANS = ("off",) + planner.ORDERS
 KERNEL_NAME = "packed_query"
 
 # Level A reads a column through its chunk metadata: three int64 per chunk.
@@ -60,18 +73,30 @@ class Options:
     late_unpack: bool = False
     const_args: bool = False
     local_limit: int = 64  # most accumulators a thread keeps privately
+    plan: str = "off"  # "off" or a planner order: "sql", "selectivity", "rank", "warp"
+    merge_ranges: bool = False
+    zone_skip: bool = False
+    count_unpacks: bool = False
 
     def __post_init__(self):
         if self.level not in LEVELS:
             raise ValueError(f"level must be one of {LEVELS}, got {self.level!r}")
         if self.encoded_predicates and self.level != "C":
             raise ValueError("encoded_predicates needs the base at code-generation time (level C)")
+        if self.plan not in PLANS:
+            raise ValueError(f"plan must be one of {PLANS}, got {self.plan!r}")
+        if self.plan == "off" and (self.merge_ranges or self.zone_skip):
+            raise ValueError("merge_ranges and zone_skip work on planner stages: set plan")
 
     @property
     def label(self) -> str:
         flags = [name for name, on in (("enc", self.encoded_predicates),
                                        ("late", self.late_unpack),
-                                       ("args", self.const_args)) if on]
+                                       ("args", self.const_args),
+                                       (f"plan:{self.plan}", self.plan != "off"),
+                                       ("merge", self.merge_ranges),
+                                       ("zone", self.zone_skip),
+                                       ("count", self.count_unpacks)) if on]
         return "+".join([self.level] + flags)
 
 
@@ -79,8 +104,8 @@ class Options:
 class Param:
     ctype: str
     name: str
-    # What the runtime passes: ("data", col), ("meta", col), ("chunk_shift",),
-    # ("n",), ("const", value) or ("out",).
+    # What the runtime passes: ("data", col), ("meta", col), ("zone", col),
+    # ("chunk_shift",), ("n",), ("const", value), ("out",) or ("counters",).
     bind: tuple
 
 
@@ -93,11 +118,23 @@ class Kernel:
     ngroups: int
     nslots: int
     columns: list[str] = field(default_factory=list)
+    plan: "planner.Plan | None" = None
+
+    @property
+    def counted(self) -> bool:
+        """True when the kernel writes per-column unpack counts to ``cnt``."""
+        return any(p.bind[0] == "counters" for p in self.params)
 
     @property
     def signature(self) -> str:
-        """Identifies the source text; the key for a compiled-kernel cache."""
-        return hashlib.sha256(self.source.encode()).hexdigest()[:16]
+        """Identifies the compiled code; the key for a compiled-kernel cache.
+
+        Comment lines (the query text, the plan's estimates) are left out, so
+        two queries that differ only in constants passed as arguments share
+        one compiled kernel.
+        """
+        code = "\n".join(line for line in self.source.splitlines() if not line.lstrip().startswith("//"))
+        return hashlib.sha256(code.encode()).hexdigest()[:16]
 
 
 def _lit(value: int) -> str:
@@ -177,63 +214,118 @@ def _indent(lines: list[str], levels: int) -> list[str]:
     return ["    " * levels + line for line in lines]
 
 
-def generate(bound: BoundQuery, cat: Catalog, options: Options = Options()) -> Kernel:
-    """Generate the kernel source for a bound query."""
+def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
+             layout: str | None = None) -> Kernel:
+    """Generate the kernel source for a bound query.
+
+    ``layout`` matters only to the planner (a chunked column's read cost is
+    its mean chunk width); the source of a level A kernel without a plan is
+    the same for both layouts.
+    """
     opt = options
     em = _Emitter(cat, opt)
     ngroups, nslots = bound.ngroups, bound.nslots
     local = ngroups * nslots <= opt.local_limit
+    plan = None
+    if opt.plan != "off":
+        plan = planner.make_plan(bound, cat, opt.plan, opt.level, layout_for(opt, layout),
+                                 clip=not opt.const_args, zone_skip=opt.zone_skip)
+    columns = planner.kernel_columns(bound, plan)
 
-    # Generate the expressions first; this records which columns are needed
-    # where, and in which form.
-    predicate = em.expr(bound.where) if bound.where is not None else None
-    filter_raw, filter_val = set(em.raw_used), set(em.val_used)
+    # 1. Generate the text of every step in kernel order, recording which
+    #    columns each step needs, packed ("raw") or as values.
+    steps: list[tuple] = []  # (kind, text, raw needs, value needs)
 
+    def capture(kind: str, make) -> None:
+        em.raw_used, em.val_used = set(), set()
+        text = make()
+        steps.append((kind, text, set(em.raw_used), set(em.val_used)))
+
+    if plan is None:
+        if bound.where is not None:
+            capture("filter", lambda: em.expr(bound.where))
+    elif plan.never:
+        steps.append(("never", "", set(), set()))
+    else:
+        if opt.zone_skip and plan.zone_columns:
+            capture("zone", lambda: _zone_test(plan, em))
+        for stage in plan.stages:
+            capture("stage", lambda st=stage: _stage_fail(st, cat, opt, em))
+        if plan.residual is not None:
+            capture("filter", lambda: em.expr(plan.residual))
+
+    def accumulation():
+        parts = []
+        for key in bound.groups:
+            em.val_used.add(key.col)
+            part = f"(v_{key.col} - {_lit(key.lo)})"
+            parts.append(part)
+        exprs = [None if s.func == "count" else em.expr(s.expr) for s in bound.slots]
+        return parts, exprs
+
+    em.raw_used, em.val_used = set(), set()
+    gid_parts, slot_exprs = accumulation()
+    acc_raw, acc_val = set(em.raw_used), set(em.val_used)
     gid_expr = ""
-    for key in bound.groups:
-        em.val_used.add(key.col)
-        part = f"(v_{key.col} - {_lit(key.lo)})"
+    for key, part in zip(bound.groups, gid_parts):
         gid_expr = part if not gid_expr else f"({gid_expr} * {key.card} + {part})"
 
-    slot_exprs = [None if s.func == "count" else em.expr(s.expr) for s in bound.slots]
+    all_raw = acc_raw.union(*(st[2] for st in steps))
+    all_val = acc_val.union(*(st[3] for st in steps))
 
-    columns = bound.columns
+    # 2. Emit the loop body. Columns are read on first need; a packed read
+    #    is turned into a value only where a value is needed.
+    declared_raw: set[str] = set()
+    declared_val: set[str] = set()
 
-    def declare(names, raw_set, val_set) -> list[str]:
+    def count(name: str) -> list[str]:
+        return [f"++u_{name};"] if opt.count_unpacks else []
+
+    def ensure(raw: set[str], val: set[str]) -> list[str]:
         lines = []
-        for name in names:
+        for name in columns:
             col = cat.column(name)
             if opt.level == "C":
-                if name in raw_set or name in val_set:
+                if (name in raw or name in val) and name not in declared_raw:
                     lines.append(f"const long long r_{name} = get_{name}(d_{name}, i);")
-                if name in val_set:
+                    lines += count(name)
+                    declared_raw.add(name)
+                if name in val and name not in declared_val:
                     lines.append(f"const long long v_{name} = r_{name} + {_lit(col.base)};")
-            elif name in val_set:
+                    declared_val.add(name)
+            elif (name in val or name in raw) and name not in declared_val:
                 if opt.level == "A":
                     read = f"unpack_generic(d_{name}, m_{name}, chunk_shift, i)"
                 else:
                     read = f"(long long)d_{name}[i]"
                 lines.append(f"const long long v_{name} = {read};")
+                lines += count(name)
+                declared_val.add(name)
         return lines
 
     loop: list[str] = []
-    if opt.late_unpack and predicate is not None:
-        loop += declare(columns, filter_raw, filter_val)
-        loop.append(f"if (!{predicate}) continue;")
-        # After the filter: values not read yet. A column the filter read only
-        # in packed form already has its r_ variable.
-        late_val = em.val_used - filter_val
-        for name in columns:
-            if name in late_val:
-                col = cat.column(name)
-                if opt.level == "C" and name in filter_raw:
-                    loop.append(f"const long long v_{name} = r_{name} + {_lit(col.base)};")
-                else:
-                    loop += declare([name], set(), {name})
-    else:
-        loop += declare(columns, em.raw_used, em.val_used)
-        if predicate is not None:
-            loop.append(f"if (!{predicate}) continue;")
+    eager = not opt.late_unpack and not (plan is not None and plan.never)
+    staged = set(plan.stage_columns) if plan is not None else set()
+    if plan is not None and opt.zone_skip:
+        for kind, text, _, _ in steps:
+            if kind == "zone":
+                loop.append("const long long zc = i >> chunk_shift;")
+                loop.append(f"if ({text}) continue;")
+    if eager:
+        early = [c for c in columns if c not in staged]
+        loop += ensure(all_raw & set(early), all_val & set(early))
+    for kind, text, raw, val in steps:
+        if kind == "zone":
+            continue
+        if kind == "never":
+            loop.append("continue;  // the catalog shows no row can pass")
+            continue
+        loop += ensure(raw, val)
+        if kind == "stage":
+            loop.append(f"if ({text}) continue;")
+        else:
+            loop.append(f"if (!{text}) continue;")
+    loop += ensure(acc_raw, acc_val)
 
     # Accumulate. `a` points at this row's group, in the thread's private
     # array or, for many groups, straight into the shared result.
@@ -271,15 +363,22 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options()) -> K
             params.append(Param("const unsigned long long*", f"d_{name}", ("data", name)))
             if opt.level == "A":
                 params.append(Param("const long long*", f"m_{name}", ("meta", name)))
-    if opt.level == "A":
+    zone_cols = list(plan.zone_columns) if plan is not None and opt.zone_skip and not plan.never else []
+    for name in zone_cols:
+        params.append(Param("const long long*", f"z_{name}", ("zone", name)))
+    if opt.level == "A" or zone_cols:
         params.append(Param("int", "chunk_shift", ("chunk_shift",)))
     params.append(Param("long long", "n", ("n",)))
     for j, value in enumerate(em.consts):
         params.append(Param("long long", f"k{j}", ("const", value)))
     params.append(Param("unsigned long long*", "out", ("out",)))
+    if opt.count_unpacks:
+        params.append(Param("unsigned long long*", "cnt", ("counters",)))
 
     # Assemble the source.
     src: list[str] = [f"// {' '.join(bound.sql.split())}", f"// level {opt.label}", ""]
+    if plan is not None:
+        src += [f"// {line}" for line in planner.describe(plan).splitlines()] + [""]
     if opt.level == "A":
         src += [GENERIC_UNPACK]
     elif opt.level == "C":
@@ -297,6 +396,8 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options()) -> K
         for s, slot in enumerate(bound.slots):
             body.append(f"    acc[g * {nslots} + {s}] = {_lit(slot_identity(slot.func))};")
         body.append("}")
+    if opt.count_unpacks:
+        body += [f"unsigned long long u_{name} = 0;" for name in columns]
     body += [
         "const long long stride = (long long)gridDim.x * blockDim.x;",
         "for (long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {",
@@ -316,10 +417,53 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options()) -> K
                 fn = "atomicMin" if slot.func == "min" else "atomicMax"
                 body.append(f"    {fn}((long long*)(o + {s}), a[{s}]);")
         body.append("}")
+    if opt.count_unpacks:
+        body += [f"if (u_{name}) atomicAdd(cnt + {k}, u_{name});" for k, name in enumerate(columns)]
     src += _indent(body, 1)
     src.append("}")
 
-    return Kernel(KERNEL_NAME, "\n".join(src) + "\n", params, opt, ngroups, nslots, columns)
+    return Kernel(KERNEL_NAME, "\n".join(src) + "\n", params, opt, ngroups, nslots, columns, plan)
+
+
+def _bound_text(value: int, em: _Emitter) -> str:
+    return em._const(value)
+
+
+def _stage_fail(stage: "planner.Stage", cat: Catalog, opt: Options, em: _Emitter) -> str:
+    """C++ condition that is true when a row fails a stage."""
+    if opt.level == "C" and opt.encoded_predicates:
+        em.raw_used.add(stage.col)
+        x, shift = f"r_{stage.col}", cat.column(stage.col).base
+    else:
+        em.val_used.add(stage.col)
+        x, shift = f"v_{stage.col}", 0
+    lo = None if stage.lo is None else stage.lo - shift
+    hi = None if stage.hi is None else stage.hi - shift
+    if opt.merge_ranges and lo is not None and hi is not None:
+        if opt.const_args:
+            k_lo, k_span = em._const(lo), em._const(hi - lo)
+            # A negative span (an empty range) must reject every row.
+            return f"({k_span} < 0 || (unsigned long long)({x} - {k_lo}) > (unsigned long long){k_span})"
+        return f"((unsigned long long)({x} - {_lit(lo)}) > {hi - lo}ull)"
+    parts = []
+    if lo is not None:
+        parts.append(f"{x} < {_bound_text(lo, em)}")
+    if hi is not None:
+        parts.append(f"{x} > {_bound_text(hi, em)}")
+    return "(" + " || ".join(parts) + ")"
+
+
+def _zone_test(plan: "planner.Plan", em: _Emitter) -> str:
+    """C++ condition that is true when a chunk's min/max rules out every row."""
+    parts = []
+    for stage in plan.stages:
+        if stage.col not in plan.zone_columns:
+            continue
+        if stage.lo is not None:
+            parts.append(f"z_{stage.col}[2 * zc + 1] < {_bound_text(stage.lo, em)}")
+        if stage.hi is not None:
+            parts.append(f"z_{stage.col}[2 * zc] > {_bound_text(stage.hi, em)}")
+    return " || ".join(parts)
 
 
 def layout_for(options: Options, layout: str | None = None) -> str:
@@ -337,8 +481,13 @@ def layout_for(options: Options, layout: str | None = None) -> str:
     return chosen
 
 
-def host_args(kernel: Kernel, cat: Catalog, out: np.ndarray, layout: str | None = None) -> list:
-    """The value for every kernel parameter, as NumPy arrays and scalars."""
+def host_args(kernel: Kernel, cat: Catalog, out: np.ndarray, layout: str | None = None,
+              counters: np.ndarray | None = None) -> list:
+    """The value for every kernel parameter, as NumPy arrays and scalars.
+
+    ``counters`` is the uint64 array (one entry per ``kernel.columns``) that
+    receives unpack counts; needed only when the kernel counts.
+    """
     layout = layout_for(kernel.options, layout)
     args = []
     for p in kernel.params:
@@ -353,6 +502,10 @@ def host_args(kernel: Kernel, cat: Catalog, out: np.ndarray, layout: str | None 
         elif kind == "meta":
             meta = cat.uniform_meta(p.bind[1]) if layout == "uniform" else cat.chunked(p.bind[1])[1]
             args.append(meta)
+        elif kind == "zone":
+            args.append(cat.zone(p.bind[1]))
+        elif kind == "counters":
+            args.append(counters)
         elif kind == "chunk_shift":
             args.append(np.int32(cat.chunk_shift))
         elif kind == "n":
@@ -369,4 +522,6 @@ def host_args(kernel: Kernel, cat: Catalog, out: np.ndarray, layout: str | None 
 def data_bytes(kernel: Kernel, cat: Catalog, layout: str | None = None) -> int:
     """Bytes of column data (and metadata) the kernel needs on the device."""
     layout = layout_for(kernel.options, layout)
-    return sum(cat.nbytes(name, layout) for name in kernel.columns)
+    total = sum(cat.nbytes(name, layout) for name in kernel.columns)
+    total += sum(cat.zone(p.bind[1]).nbytes for p in kernel.params if p.bind[0] == "zone")
+    return total

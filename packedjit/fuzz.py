@@ -30,6 +30,14 @@ CONFIGS: list[tuple[codegen.Options, str | None]] = [
     (codegen.Options("C", late_unpack=True), None),
     (codegen.Options("C", encoded_predicates=True, late_unpack=True, const_args=True), None),
     (codegen.Options("C", encoded_predicates=True, local_limit=0), None),
+    # The planner: staged filters in every order, merged range tests, block
+    # skipping and unpack counting, with and without constants as arguments.
+    (codegen.Options("P", plan="sql", merge_ranges=True), None),
+    (codegen.Options("A", late_unpack=True, plan="rank", zone_skip=True), "chunked"),
+    (codegen.Options("C", plan="selectivity", merge_ranges=True, zone_skip=True), None),
+    (codegen.Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True,
+                     count_unpacks=True), None),
+    (codegen.Options("C", True, True, True, plan="warp", merge_ranges=True, zone_skip=True), None),
 ]
 
 
@@ -189,6 +197,8 @@ def run(cat: Catalog, count: int, seed: int = 0, backend: str = "twin") -> tuple
             sql = gen.query()
             try:
                 sqlfront.bind(sql, cat)
+            except sqlfront.OverflowRisk:
+                continue  # refused on purpose: 64-bit sums cannot hold it; draw another
             except sqlfront.UnsupportedSQL as err:
                 failures.append(Failure(sql, "bind", str(err)))
             else:

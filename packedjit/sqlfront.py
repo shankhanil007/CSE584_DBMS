@@ -32,6 +32,17 @@ class UnsupportedSQL(ValueError):
     """The query is outside the supported subset."""
 
 
+class OverflowRisk(UnsupportedSQL):
+    """An expression or a SUM could exceed 64-bit integers on this data.
+
+    Every backend computes in 64-bit integers (DuckDB uses 128 bits), so such
+    a query would silently wrap around. The bound comes from catalog min/max.
+    """
+
+
+INT64_MAX = 2**63 - 1
+
+
 # -- expression tree ---------------------------------------------------------
 
 
@@ -538,6 +549,56 @@ class _Binder:
                           tuple(outputs), tuple(order))
 
 
+def value_range(e, cat: Catalog) -> tuple[int, int]:
+    """Smallest and largest value an expression can take, from column min/max."""
+    if isinstance(e, Col):
+        col = cat.column(e.name)
+        return col.min, col.max
+    if isinstance(e, Const):
+        return e.value, e.value
+    if isinstance(e, Arith):
+        a, b = value_range(e.left, cat), value_range(e.right, cat)
+        if e.op == "+":
+            return a[0] + b[0], a[1] + b[1]
+        if e.op == "-":
+            return a[0] - b[1], a[1] - b[0]
+        products = [x * y for x in a for y in b]
+        return min(products), max(products)
+    raise TypeError(f"not a value expression: {e!r}")
+
+
+def _arith_nodes(e):
+    if isinstance(e, Arith):
+        yield e
+        yield from _arith_nodes(e.left)
+        yield from _arith_nodes(e.right)
+    elif isinstance(e, Cmp):
+        yield from _arith_nodes(e.left)
+        yield from _arith_nodes(e.right)
+    elif isinstance(e, Logic):
+        for a in e.args:
+            yield from _arith_nodes(a)
+    elif isinstance(e, Not):
+        yield from _arith_nodes(e.arg)
+
+
+def check_overflow(bound: BoundQuery, cat: Catalog) -> None:
+    """Refuse a query whose arithmetic or sums could leave 64-bit range."""
+    exprs = [bound.where] + [s.expr for s in bound.slots]
+    for e in exprs:
+        for node in _arith_nodes(e):
+            lo, hi = value_range(node, cat)
+            if max(-lo, hi) > INT64_MAX:
+                raise OverflowRisk("an expression could exceed 64-bit integers on this data")
+    for s in bound.slots:
+        if s.func == "sum":
+            lo, hi = value_range(s.expr, cat)
+            if max(-lo, hi) * max(cat.n, 1) > INT64_MAX:
+                raise OverflowRisk(f"a SUM over {cat.n:,} rows could exceed 64-bit integers on this data")
+
+
 def bind(sql: str, cat: Catalog) -> BoundQuery:
     """Parse and bind a query against a catalog."""
-    return _Binder(cat).query(sql)
+    bound = _Binder(cat).query(sql)
+    check_overflow(bound, cat)
+    return bound

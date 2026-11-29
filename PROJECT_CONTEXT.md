@@ -11,7 +11,7 @@ Contents:
 5. Scope, milestones, experiments and baselines
 6. Repository map
 7. Design of `packedjit` (the main code)
-8. The midterm planner prototype (`cse584_initial_results/`)
+8. The midterm planner prototype (`prototype/`)
 9. All results so far
 10. Known problems, discrepancies and pitfalls
 11. Environment and machines
@@ -236,13 +236,17 @@ CSE584_DBMS/
   HANDOFF.md                October 2026 plan and status (history; superseded here)
   README.md                 setup and command-line usage
   pyproject.toml            package "packedjit"; deps numpy, duckdb, sqlglot; dev: pytest
-  .gitignore                .venv, __pycache__, *.egg-info, .pytest_cache, data/, results/, .DS_Store
+  .gitignore                .venv, __pycache__, *.egg-info, .pytest_cache, data/, results/, .DS_Store, *.bin
   docs/Project_Idea_Recap.pdf   one-page October summary of the idea (A/B/C framing)
-  scripts/greatlakes.sbatch     Slurm job for the Great Lakes cluster (UNTESTED)
-  packedjit/                the query compiler (October code, the main system)
-  tests/                    pytest suite (194 tests pass, about 30-40 s)
-  cse584_initial_results/   standalone planner prototype from the midterm, plus its outputs
+  packedjit/                the query compiler and planner (the main system)
+  tests/                    pytest suite (260 tests pass, about 70 s)
+  prototype/                midterm planner prototype, its outputs, and benchmark_gpu.cu (was cse584_initial_results/)
+  scripts/run_gpu.sh        everything to run on a GPU machine, in order
+  scripts/greatlakes.sbatch Slurm job that runs run_gpu.sh on Great Lakes (UNTESTED)
+  tools/cuda_stub/          minimal CUDA declarations so clang can type-check CUDA without the SDK
 ```
+
+Branches: `main` holds the state before the 2026-11-29 refactor; all work since then is on the `shankhanil` branch.
 
 ### `packedjit/` file by file
 
@@ -250,23 +254,34 @@ CSE584_DBMS/
 |---|---|
 | `bitpack.py` | Pack and unpack integers of 0 to 32 bits into 64-bit words (NumPy). |
 | `encoder.py` | Choose base (minimum) and bit width per column or per chunk; build sorted dictionaries for low-cardinality strings. |
-| `catalog.py` | Encoded columns on disk: `catalog.json` plus `.npy` files. Per-column min and max. `DEFAULT_CHUNK_SHIFT = 10` (1024 rows per chunk). |
-| `data.py` | Generate TPC-H with DuckDB (`CALL dbgen(sf=...)`) and export `lineitem` as integers. `l_comment` is skipped. |
-| `sqlfront.py` | Parse SQL with sqlglot, bind to the catalog, fold constants, track decimal scale. |
-| `codegen.py` | Generate the kernel source. `LEVELS = ("P", "A", "C")`. `Options` holds level, encoded predicates, late unpacking, const-args, `local_limit = 64`. |
-| `twin.py` | Compile the generated CUDA source as ordinary C++ (clang/gcc) through a shim that defines `__global__`, `blockIdx`, `threadIdx`, `gridDim`, `blockDim`, `atomicAdd`, and run it through `ctypes`. Tests the generated code without a GPU. |
+| `catalog.py` | Encoded columns on disk: `catalog.json` plus `.npy` files. Per-column min and max; per-chunk min/max (zone maps, `<col>.zone.npy`, computed on first use for older catalogs); the row order. `DEFAULT_CHUNK_SHIFT = 10` (1024 rows per chunk). |
+| `data.py` | Generate TPC-H with DuckDB (`CALL dbgen(sf=...)`), export `lineitem` as integers (`l_comment` is skipped), and apply a row order: `tpch`, `sorted:<column>` (stable) or `shuffled[:seed]` (default seed 42). DuckDB's copy keeps TPC-H order. |
+| `sqlfront.py` | Parse SQL with sqlglot, bind to the catalog, fold constants, track decimal scale. Refuses (`OverflowRisk`) any query whose arithmetic or SUM could exceed 64 bits on the loaded data, bounded from catalog min/max. |
+| `planner.py` | The encoding-aware planner (section 7). `make_plan` turns the WHERE clause into ordered range stages plus a residual; `simulate` counts exactly what a kernel reads, per thread and per warp; `describe` prints a plan. |
+| `codegen.py` | Generate the kernel source. `LEVELS = ("P", "A", "C")`, `PLANS = ("off", "sql", "selectivity", "rank", "warp")`. `Options` holds level, encoded predicates, late unpacking, const-args, `local_limit = 64`, plan, merge_ranges, zone_skip, count_unpacks. `Kernel.signature` hashes the code without comment lines (the cache key). |
+| `twin.py` | Compile the generated CUDA source as ordinary C++ (clang/gcc) through a shim that defines `__global__`, `blockIdx`, `threadIdx`, `gridDim`, `blockDim`, `atomicAdd`, and run it through `ctypes`. `compile_seconds` times a fresh compile. Tests the generated code without a GPU. |
 | `numpy_ref.py` | Independent reference executor that does not use the code generator. |
-| `gpu.py` | CuPy runtime: NVRTC compile, in-memory cache keyed by source text, device transfer, launch, timing. Block size 256, grid at most 4096, NVRTC option `--std=c++14`. `compile_seconds()` adds a unique comment to force a fresh compile. **Never run.** |
+| `gpu.py` | CuPy runtime: NVRTC compile, in-memory cache keyed by `Kernel.signature`, device transfer (cached per catalog and layout), launch, CUDA-event timing, unpack counters. Block size 256 (must be a multiple of 32), grid at most 4096, NVRTC option `--std=c++14`. `compile_seconds()` adds a unique comment to force a fresh compile. **Tested only against `tests/fake_cupy.py`; never run on a GPU.** |
 | `result.py` | Turn raw accumulators into result rows; compare rows with DuckDB. |
-| `engine.py` | Run one query on a chosen backend: `numpy`, `twin` or `cuda`. |
-| `fuzz.py` | Random-query tester: each random query runs on 10 configurations and is compared with DuckDB. |
-| `bench.py` | Experiment matrix; writes CSV columns `query, backend, config, level, layout, encoded_predicates, late_unpack, const_args, rows, codegen_ms, compile_ms, run_ms_min, run_ms_median, repeats, data_bytes, signature, correct`. Twin timings are not results. |
+| `engine.py` | `run_query` (SQL in, rows out) and `run_kernel` (a generated kernel on `twin` or `cuda`, with optional counters). |
+| `fuzz.py` | Random-query tester: each random query runs on 15 configurations (10 from October plus 5 planner configurations) and is compared with DuckDB. Queries refused for overflow are skipped and redrawn. |
+| `variants.py` | Q6 variants for E1: 1–5 range filters over shipdate, discount, quantity, tax and partkey, target pass rates 1%–90%, ranges cut from data quantiles, reproducible by seed. |
+| `bench.py` | Suites `levels`, `planner` (E1) and `cache` (E3). Planner and levels records carry exact unpack counts from `planner.simulate`. |
 | `queries.py` | TPC-H Q6 and Q1 in standard SQL. |
-| `cli.py` | Command line `packedjit` with subcommands `prepare`, `info`, `query`, `show-code`, `fuzz`, `bench`. |
+| `cli.py` | Command line `packedjit` with subcommands `prepare`, `info`, `query`, `show-code`, `plan`, `variants`, `fuzz`, `bench`. |
 
 ### Tests
 
-`tests/test_bitpack.py`, `test_catalog.py`, `test_sqlfront.py`, `test_kernels.py`, `test_tools.py`, plus `conftest.py`. Many tests are parametrized; the total is 194 and all pass (last run 2026-11-28 on the Mac). They need a C++ compiler for the twin.
+| File | Covers |
+|---|---|
+| `test_bitpack.py`, `test_catalog.py`, `test_sqlfront.py` | Packing at every width, catalog layouts, zone maps, row orders, SQL binding, the overflow guard. |
+| `test_kernels.py` | Every level and October flag on the twin against DuckDB; synthetic awkward encodings. |
+| `test_planner.py` | Plans, orders, residuals, catalog-proven filters, staged code shape, merged tests, zone checks, const-args shape stability, planned kernels vs DuckDB at every level and order, kernel counters = simulation, simulation = the midterm prototype's method, sorted-data savings. |
+| `test_gpu_runtime.py` | `gpu.py` against `fake_cupy.py`: Q1/Q6 answers, counters across repeats, device caching, scalar sizes, bench suites on the `cuda` backend. |
+| `test_cuda_syntax.py` | Generated kernels and `prototype/benchmark_gpu.cu` type-check as CUDA with clang (skipped if clang lacks CUDA support). |
+| `test_tools.py` | Fuzzer, all three bench suites, Q6 variants, the CLI. |
+
+260 tests, all passing on the Mac on 2026-11-29. Fixtures: TPC-H SF 0.01 with 256-row chunks, in TPC-H order and sorted by `l_shipdate`. A C++ compiler is needed for the twin.
 
 ### Command line
 
@@ -275,17 +290,18 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
 pytest
 
-packedjit prepare --sf 0.1 --out data/sf0.1     # generate TPC-H lineitem and encode it (--chunk-shift N)
-packedjit info --data data/sf0.1                # widths, bases and sizes per column
-packedjit query --data data/sf0.1 --tpch q6 --check
-packedjit query --data data/sf0.1 --check --sql \
-    "select l_shipmode, count(*) from lineitem where l_tax < 0.05 group by l_shipmode"
-packedjit show-code --data data/sf0.1 --tpch q6 --level C --encoded --late
+packedjit prepare --sf 0.1 --out data/sf0.1 [--order tpch|sorted:l_shipdate|shuffled] [--chunk-shift N]
+packedjit info --data data/sf0.1
+packedjit plan --data data/sf0.1 --tpch q6 [--zone] [--eager] [--order warp] [--level C]
+packedjit query --data data/sf0.1 --tpch q6 --check --encoded --late --plan warp --merge --zone --count
+packedjit show-code --data data/sf0.1 --tpch q6 --encoded --late --plan warp --merge
+packedjit variants --data data/sf0.1
 packedjit fuzz --data data/sf0.1 --count 50 [--seed N] [--backend twin|numpy|cuda]
-packedjit bench --data data/sf0.1 --out results.csv [--backend twin|cuda] [--queries q6 q1] [--repeats 5]
+packedjit bench --data data/sf0.1 --suite levels|planner|cache [--variants] [--count 20] \
+    [--backend twin|cuda] [--queries q6 q1] [--repeats 5] [--out file.csv]
 ```
 
-`query` and `show-code` take `--tpch {q1,q6}` or `--sql`, `--level {P,A,C}` (default C), `--encoded`, `--late`, `--const-args`, `--layout {uniform,chunked}` (level A only). `query` also takes `--backend` and `--check` (compare with DuckDB).
+`query` and `show-code` take `--tpch {q1,q6}` or `--sql`, `--level {P,A,C}` (default C), `--encoded`, `--late`, `--const-args`, `--layout {uniform,chunked}` (level A only), `--plan {off,sql,selectivity,rank,warp}`, `--merge`, `--zone`. `query` also takes `--backend`, `--check` (compare with DuckDB) and `--count` (print per-column unpack counts from the kernel). `plan` prints the chosen plan, estimated vs. actual pass rate per stage, and the exact per-thread and per-warp reads of every order.
 
 ---
 
@@ -329,6 +345,20 @@ v &= MASK;   // MASK = (1ull << W) - 1
 | `--encoded` | Compare packed values with a pre-shifted constant, without adding the base back (`delta >= const - base`). Level C only. This is planner rule ③. |
 | `--late` | Unpack the filter columns first, the rest only for rows that pass. This is rule ④. |
 | `--const-args` | Pass WHERE constants as kernel arguments so one compiled kernel serves many constants (for the cache experiment). |
+| `--plan ORDER` | Planner stages (rule ①); see below. |
+| `--merge` | One unsigned test per two-sided range (rule ②). Needs `--plan`. |
+| `--zone` | Block skip by zone maps (rule ⑤). Needs `--plan`. |
+| `--count` | Per-column unpack counters written to an extra `cnt` output. |
+
+### The planner (`planner.py`), added 2026-11-29
+
+1. **Stages.** The WHERE clause is split into conjuncts. Each `column <op> constant` (op `<`, `<=`, `>`, `>=`, `=`; BETWEEN becomes two of these) is a range on one column; ranges on the same column are intersected into one stage `[lo, hi]` on logical values. Everything else (OR, NOT, `<>`, IN, column-to-column, arithmetic) stays in a **residual**, tested after the stages.
+2. **Catalog clipping.** A bound every value already satisfies (by column min/max) is dropped; a stage that every value satisfies is dropped (`always_true`); a stage no value can satisfy marks the plan `never` (the kernel skips every row). Clipping is off with `--const-args`, so the kernel's shape depends only on the query's shape.
+3. **Cost.** Reading a column costs its bit width per row (32 or 64 for level P; mean chunk width for level A chunked). Selectivity is estimated from min/max assuming a uniform spread.
+4. **Orders.** `sql`: query order. `selectivity`: most selective first (the midterm prototype). `rank`: ascending `bits / (1 − selectivity)`, which minimises expected bits per thread for independent filters (Hellerstein). `warp`: tries every permutation (up to 7 stages, else rank) and picks the lowest expected bits per row *per warp*, estimated chunk by chunk: per-chunk selectivity from that chunk's zone map, and a warp reads a column with probability `1 − (1 − p)^32` where `p` is the chance a row is still alive. On shuffled data this reduces to the global model; on sorted data it sees whole chunks that cannot pass.
+5. **Block skip.** With `--zone`, the kernel checks, per row, the zone maps of the stages whose zone map rules out at least one chunk (none on TPC-H order for Q6; ship date on data sorted by ship date). Warps cover 32 consecutive rows inside one chunk, so the check is uniform across a warp.
+6. **Generated code.** For each stage: unpack the column (packed code at level C with `--encoded`, else the value), then `if (fail) continue;`. Merged form: `if ((unsigned long long)(r_x - LO) > SPANull) continue;`. With const args the span is checked for being negative first. Residual columns are unpacked after the stages, payload columns last (with `--late`) or before the stages (without).
+7. **`simulate`** walks the same schedule over the real data and returns per-column values read per thread and 32-row groups that read each column (per warp). It equals the kernel's own counters exactly (tested), and in the generated grid-stride loop (block size a multiple of 32) a warp is always 32 consecutive rows from a multiple of 32, so the per-warp count is what the GPU does, unless the CUDA compiler moves loads across branches (only a GPU profile can show that).
 
 ### Kernel structure
 
@@ -337,7 +367,7 @@ v &= MASK;   // MASK = (1ull << W) - 1
 - GROUP BY: each thread keeps a private array (groups × aggregates) when it has at most 64 entries, and falls back to per-row atomics for more. A per-group count records which groups exist. Group id is a dense index computed from the codes. Group value ranges (minimum and count per GROUP BY column) are written into the source at every level, including A, so a level A kernel is not fully independent of the data.
 - ORDER BY is applied on the host to the small result.
 
-**Important limitation for the planner:** with `--late`, the current generator unpacks *all* filter columns first and then tests the whole predicate as one `&&` expression. It does not unpack and test one filter at a time, so filter ordering (rule ①) cannot save unpacking work in generated kernels yet. See section 13.
+Without `--plan` (the default, and the October behavior), the generator unpacks *all* filter columns first and tests the whole predicate as one `&&` expression; with `--plan` it tests one stage at a time (above). The generated text without `--plan` is unchanged from October.
 
 ### Supported SQL subset
 
@@ -360,22 +390,23 @@ The Q6 result is at scale 4 (cents × hundredths).
 
 1. **NumPy reference** (independent of the code generator).
 2. **CPU twin** (compiles the exact generated source as C++; tests the generated code itself).
-3. **CUDA** (CuPy + NVRTC on a real GPU; untested).
+3. **CUDA** (CuPy + NVRTC on a real GPU; tested only against `tests/fake_cupy.py`).
 
-Every result is checked against DuckDB. Q6 and Q1 match DuckDB at every level and flag combination at scale factors 0.01 and 0.1 on the twin.
+Every result is checked against DuckDB. Q6 and Q1 match DuckDB at every level, flag and planner combination at scale factor 0.01 (tests) and 1 (by hand, 2026-11-29), in TPC-H, sorted and shuffled row order. Random queries at SF 1 (24 queries × 15 configurations) also match.
 
 ---
 
-## 8. The midterm planner prototype (`cse584_initial_results/`)
+## 8. The midterm planner prototype (`prototype/`)
 
-Written around 2026-11-03 for the midterm, with help from a Gemini chat. It is standalone and does not use `packedjit`.
+Written around 2026-11-03 for the midterm, with help from a Gemini chat. It is standalone and does not use `packedjit`; its planner logic now lives, extended, in `packedjit/planner.py`. Kept as the midterm record and as an independent check. See `prototype/README.md`.
 
 | File | Role |
 |---|---|
-| `planner_and_packer.py` | Generates TPC-H SF 1 with DuckDB, extracts 4 Q6 columns as integers, **sorts all rows by `l_shipdate`**, builds a catalog (min, max, base, bit width), runs `EncodingAwarePlanner` on Q6, counts unpacked values, compares bit-packing with run-length encoding on sorted and shuffled rows, writes `.bin` column files (plain, packed, shuffled-packed; not committed) and `generated_q6_constants.cuh`. |
+| `planner_and_packer.py` | Generates TPC-H SF 1 with DuckDB, extracts 4 Q6 columns as integers, **sorts all rows by `l_shipdate`**, builds a catalog (min, max, base, bit width), runs `EncodingAwarePlanner` on Q6, counts unpacked values, compares bit-packing with run-length encoding on sorted and shuffled rows, writes `.bin` column files (plain, packed, shuffled-packed; git-ignored) and `generated_q6_constants.cuh`. |
 | `verify_prototype.py` | Checks the outputs: (A) Q6 revenue equals DuckDB's own SQL answer; (B) every packed `.bin` decodes back to the original; (C) thread-level vs. warp-level unpack work, sorted vs. shuffled. Run it after `planner_and_packer.py` in the same folder. |
 | `generated_q6_constants.cuh` | Constants for the CUDA benchmark: row count, expected revenue, and per column bit width, base and encoded bounds. |
-| `output_planner.txt`, `output_verify.txt` | The recorded console output of the two scripts. **These are the trustworthy numbers.** |
+| `output_planner.txt`, `output_verify.txt` | The recorded console output of the two scripts. **These are the trustworthy midterm numbers.** |
+| `benchmark_gpu.cu` | The hand-written GPU benchmark from deck slide 8 (source recovered from the Gemini chat on 2026-11-29), extended the same day (see below). |
 
 How the prototype planner works:
 
@@ -386,13 +417,13 @@ How the prototype planner works:
 - **Order:** sort filters by estimated selectivity, ascending (rule ①, but selectivity only, no cost).
 - **Lazy payloads:** payload columns that are not filter columns are unpacked only after all filters (rule ④).
 
-**`benchmark_gpu.cu` is at the repository root** (added 2026-11-29; the same source as in the Gemini chat PDF, pages 14–18). Slide 8 of the deck shows excerpts from it. It `#include`s `generated_q6_constants.cuh` and reads the `.bin` files that `planner_and_packer.py` writes into its working folder, so to build it, put it next to those files (for example, copy it into `cse584_initial_results/` after running the two Python scripts there) and run `nvcc -O3 -arch=native benchmark_gpu.cu -o benchmark_gpu && ./benchmark_gpu`. It has six variants: plain; naive packed (eager unpack); reverse filter order; planner order with run-time metadata; planner order with compile-time constants (sorted data); the same on shuffled data. It counted warps reading the payload with `__ballot_sync`, timed 5 warm-ups and 25 runs, and reported the median. It was never confirmed to have compiled or run: the Gemini chat ends with `nvcc` installation problems on WSL Ubuntu. **No GPU timing has been recorded for this project.** M1 can instead be met with `packedjit`'s generated kernels (section 13).
+**`benchmark_gpu.cu`.** Build and run from `prototype/` after the two Python scripts: `nvcc -O3 -arch=native benchmark_gpu.cu -o benchmark_gpu && ./benchmark_gpu` (`scripts/run_gpu.sh` does this). Seven kernels: (1) plain int32; (2) naive packed, widths at run time; (3) naive packed, widths as compile-time constants; (4) staged reverse order quantity > discount > shipdate; (5) staged selectivity order, run-time widths; (6) staged cost order discount > quantity > shipdate; (7) staged selectivity order, constants. Kernels 2–7 run on sorted and on shuffled rows. Comparisons: 2 vs 3 and 5 vs 7 isolate specialization; 5 vs 6 tests per-thread vs per-warp ordering. It then counts the warps that read `l_extendedprice` on both row orders (prediction: 15.0% sorted, 45.8% shuffled). Changes on 2026-11-29: the warp vote no longer runs inside timed launches (it biased kernel 7); 64-bit thread index; launch errors checked; kernels 3 and 6 added; both row orders. It type-checks as CUDA with clang on the Mac (host and device), but **has never been compiled by nvcc or run on a GPU. No GPU timing exists for this project.**
 
 ---
 
 ## 9. All results so far
 
-Every number here is labeled **measured** (from a recorded output) or **derived** (calculated from measured numbers). No GPU timing exists.
+Every number here is labeled **measured** (from a recorded output) or **derived** (calculated from measured numbers). No GPU timing exists. Sections 9.1–9.6 are the midterm numbers; 9.7 is from `packedjit` on 2026-11-29 and reproduces them.
 
 ### 9.1 Catalog and compression, TPC-H SF 1, 6,001,215 rows (measured, `output_planner.txt`)
 
@@ -481,22 +512,68 @@ Meaning:
 
 ---
 
+### 9.7 Planner at SF 1 in three row orders (measured with `packedjit` on the CPU, 2026-11-29)
+
+Exact counts of what each generated kernel reads (`planner.simulate`, equal to the kernels' own counters). These do not depend on the hardware; only GPU timings are missing. Data: `docs/results/cpu_sf1_planner_{tpch,sorted,shuffled}.csv` (31 queries × 12 configurations per order, all 1,116 answers matched DuckDB).
+
+**Reproduces the midterm prototype exactly** (`packedjit plan --tpch q6`): stage counts 909,455 / 248,078 / 114,160; estimated vs. actual pass 14.45/15.15%, 27.27/27.29%, 46.00/45.97%; 1.21 values per row; per-warp bits 17.10 sorted (prototype 17.1) and 31.43 shuffled (prototype 31.4).
+
+**TPC-H Q6, bits read per row (filters and payload):**
+
+| Kernel | TPC-H order: thread / warp | Sorted by ship date: thread / warp | Shuffled: thread / warp |
+|---|---|---|---|
+| Naive (`C`, unpack everything) | 46.0 / 46.0 | 46.0 / 46.0 | 46.0 / 46.0 |
+| `rank` order (discount > quantity > shipdate) | 7.6 / 31.5 | 7.6 / 25.4 | 7.6 / 32.8 |
+| `warp` order (shipdate > discount > quantity) | 13.3 / **28.6** | 13.3 / **17.1** | 13.3 / **31.4** |
+| All five rules (`warp` + enc + merge + zone) | 13.3 / 28.6 | **1.5 / 6.9**, 84.8% of chunks skipped | 13.3 / 31.4 |
+
+Meaning: the order that reads least per thread is not the order that reads least per warp, in every row order. The warp-aware planner picks shipdate first, which is right for the GPU. On sorted data the zone maps skip 85% of chunks and the kernel reads 6.9 bits per row per warp instead of 46 (and the warp planner then switches to discount first inside the surviving chunks).
+
+**Across all 31 queries (Q6 and the 30 variants), mean bits per row per warp:**
+
+| Order | TPC-H | Sorted | Shuffled |
+|---|---|---|---|
+| naive | 53.6 | 53.6 | 53.6 |
+| `sql` | 47.1 | 39.1 | 48.4 |
+| `selectivity` | 47.2 | 36.3 | 48.5 |
+| `rank` | 46.9 | 38.6 | 48.2 |
+| `warp` | **46.8** | **36.3** | **48.1** |
+
+- The `warp` order is the best of the four on 31/31 queries for sorted and shuffled data and 26/31 for TPC-H order; where it is not, it is within 0.1% of the best. (That is the "planner vs. hand-tuned" comparison for order, in read volume.)
+- Median per thread, staging cuts bits per row from 58.0 (naive) to about 19–24 (59–67% less), but per warp only to 46 on TPC-H and shuffled order (21% less): **on unclustered data warps erase most of the per-thread saving.** On sorted data the warp saving survives (median 34; 32 with block skip, median 36.8% of chunks skipped).
+- Rules ② (merge) and ③ (packed constants) do not change what is read, only the instructions, so their effect can only show in GPU time. Level A reads the same bytes as level C (uniform layout); their difference is also only in time.
+- Plain columns read 160 bits per row naive (32 per column), 64.7 per thread with all rules: packing is 2.8× fewer bits even before planning.
+
+---
+
 ## 10. Known problems, discrepancies and pitfalls
 
-1. **Two codebases that do not connect.** `packedjit` has the SQL front end, generator, twin and tests but no planner. `cse584_initial_results` has the planner but only for Q6 with hard-coded predicates. The deck's pipeline (slide 6) is the two combined.
-2. **The Gemini chat's numbers differ from the real outputs.** It says 247,942 rows pass stage 2 (real: 248,078), reverse order 9,630,493 values (real: 9,626,446), planner 7,272,772 (real: 7,272,908), and "45.9% of warps skip price" (real: 45.8% of shuffled warps *read* price). Use only the `.txt` outputs.
-3. **Rule ① in code orders by selectivity only,** not by cost or warp-level cost as slide 7 says (section 9.6).
-4. **Rule ② (one unsigned test) and rule ⑤ (block skip) are not implemented anywhere.** The catalog has per-column min/max but no per-chunk min/max.
-5. **No unpack counter** exists in `packedjit` (needed for M3 and E1).
-6. **Compile-time figures disagree:** 80–120 ms per NVRTC call (October handoff, citing the CUDA Multiverse paper), 75–135 ms (written proposal), 15–40 ms (Gemini chat). Measure it ourselves.
-7. **Not checked against the papers:** the Huang et al. figures on deck slide 3 (Q19 at SF 300: 65.3 vs. 17.5 GiB; Q1 and Q17 fit only when compressed). The two closest papers (GPU-FOR, FastLanes-GPU) were never read in full; prior-work checks so far were abstracts and key sections.
-8. **Zone maps on TPC-H row order:** `dbgen` writes lineitem in order-key order and order dates are random per order, so shipdate is not clustered. Rule ⑤ will skip almost nothing in TPC-H's own order and should help only on sorted data. E1 already plans both orders.
-9. **Encoded predicates may show little effect:** with level C, the C++ compiler can already fold `delta + base >= const` into `delta >= const - base`. Similarly, compilers often turn `lo <= x && x <= hi` into one unsigned comparison, so rule ② may show a small effect. A null result is still a valid finding.
+Fixed on 2026-11-29 (kept here so the history is clear):
+
+- ~~Two codebases that do not connect.~~ The planner is now `packedjit/planner.py`, wired into the generator; the prototype is kept in `prototype/` as a record and a cross-check.
+- ~~Rule ① orders by selectivity only.~~ Four orders now, including per-thread cost (`rank`) and per-warp cost from zone maps (`warp`).
+- ~~Rules ② and ⑤ not implemented; no per-chunk min/max.~~ `--merge` and `--zone`; zone maps are stored per column.
+- ~~No unpack counter.~~ `--count` in the kernel, and `planner.simulate` for exact per-thread and per-warp counts.
+- ~~Q1 overflow at SF 10 unchecked.~~ The binder bounds every sum from catalog min/max: Q1 fits up to about 81 million rows (SF 13), so SF 10 is safe. Queries that could overflow are refused (`OverflowRisk`) instead of wrapping. Random queries at SF 1 found one such case (a sum over `l_orderkey` products), which every backend had computed wrongly in the same way.
+- ~~The kernel cache key included comments,~~ so two queries differing only in constants never shared a compiled kernel even with `--const-args`. `Kernel.signature` now ignores comment lines.
+- ~~The prototype benchmark ran its warp vote inside timed launches.~~ Now only when counting.
+
+Still open:
+
+1. **Nothing has run on a GPU.** Every timing is missing. `gpu.py` is tested against a stand-in, and the CUDA text type-checks with clang, but CuPy, NVRTC and the GPU are untested.
+2. **The Gemini chat's numbers differ from the real outputs.** It says 247,942 rows pass stage 2 (real: 248,078), reverse order 9,630,493 values (real: 9,626,446), planner 7,272,772 (real: 7,272,908), and "45.9% of warps skip price" (real: 45.8% of shuffled warps *read* price). Use only recorded outputs.
+3. **Compile-time figures disagree:** 80–120 ms per NVRTC call (October handoff, citing the CUDA Multiverse paper), 75–135 ms (written proposal), 15–40 ms (Gemini chat). Measure it ourselves (`bench --suite cache` and `compile_ms`).
+4. **Not checked against the papers:** the Huang et al. figures on deck slide 3 (Q19 at SF 300: 65.3 vs. 17.5 GiB; Q1 and Q17 fit only when compressed). The two closest papers (GPU-FOR, FastLanes-GPU) were never read in full.
+5. **The compiler may undo staging.** The CUDA compiler is allowed to move loads above a branch (speculation) or below it. Per-warp counts from `simulate` assume the source order holds. Check with `cuobjdump -sass` or Nsight Compute's memory counters on the GPU.
+6. **Bits per warp is a proxy for memory traffic,** not a measurement. A GPU moves memory in 32-byte sectors, so 32 values of 4 bits (16 bytes) still cost one sector. Nsight Compute (`dram__bytes_read.sum`, `lts__t_sectors`) gives the real figure, if counters are allowed (see section 11).
+7. **The warp cost model is an estimate.** It assumes rows inside a chunk are in random order. In TPC-H order, an order's line items share an order date, so ship dates are mildly clustered and the measured per-warp bits are lower than the model's (28.6 measured vs. about 31.4 modelled for Q6, payload included, at SF 1). `simulate` gives the exact count; the model only chooses the order.
+8. **Encoded predicates and merged tests may show little effect on speed:** the C++/CUDA compiler can already fold `delta + base >= const` into `delta >= const - base`, and often turns `lo <= x && x <= hi` into one unsigned comparison. A null result is a valid finding.
+9. **Variants hit their target pass rate only approximately** (ties in discrete columns). Use the measured `pass_rate` column.
 10. **Values that cross a 64-bit word boundary** are the main source of silent wrong answers. Tests cover every width 0–32 against a separate big-integer packer.
-11. **Q1 overflow:** `sum_charge` multiplies three scaled integers (scale 6). It is expected to fit in 64 bits at SF 10 but has not been tried. Check before reporting SF 10.
-12. **GPU timing:** kernel launches return before the work finishes; synchronize before stopping a timer. CuPy caches compiled kernels in memory and on disk; bypass the cache when measuring compile time (`gpu.py` does this with a unique comment).
-13. **Twin timings are not results.** They come from a sequential CPU loop.
-14. **Prototype sorts rows by shipdate before everything,** so its stage table is on sorted data. Per-thread counts do not depend on order; warp counts do. The prototype never measured TPC-H's own row order.
+11. **GPU timing:** kernel launches return before the work finishes; `gpu.py` now times with CUDA events. CuPy caches compiled kernels in memory and on disk; `compile_seconds` bypasses it with a unique comment.
+12. **Twin timings are not results.** They come from a sequential CPU loop. The unpack counts from the twin *are* results.
+13. **The prototype sorts rows by ship date before everything,** so its stage table is on sorted data. Per-thread counts do not depend on order; per-warp counts do. `packedjit` now covers TPC-H, sorted and shuffled order.
+14. **Cluster nodes may lack internet:** `prepare` downloads DuckDB's TPC-H extension the first time; run it on a login node first.
 
 ---
 
@@ -514,50 +591,38 @@ Meaning:
 
 ---
 
-## 12. Status by milestone (as of 2026-11-29)
+## 12. Status by milestone (as of 2026-11-29, branch `shankhanil`)
 
 | Milestone | Status | Evidence |
 |---|---|---|
-| M0 Encoder + catalog | Done | `packedjit` encoder and catalog; Q6 columns 2.78× smaller at SF 1; all 15 columns 3.7× smaller at SF 0.1. |
-| M1 Hand-written CUDA Q6, packed and plain | Code exists, never run | `benchmark_gpu.cu` (repository root) has never been confirmed to compile or run. M1 can also be met with `packedjit` kernels. |
-| M2 Generator | Mostly done, CPU only | `codegen.py` generates Q6 and Q1 kernels matching DuckDB on the twin; never run on a GPU. |
-| M3 Planner, 5 rules, unpack counter | About 40% | Rules ①, ③, ④ in the standalone prototype; ③ and ④ also in `packedjit` (`--encoded`, `--late`). Rules ②, ⑤, staged per-filter code generation, the counter, and the planner inside `packedjit` are missing. |
-| M4 Baselines, NVRTC + cache, specialization | Not started | `gpu.py` has a cache but has never run; Sirius not set up. Levels A and C exist for the specialization study. |
+| M0 Encoder + catalog | Done | Q6 columns 2.78× smaller at SF 1; all 15 columns 3.7× smaller at SF 0.1. Zone maps and row orders added. |
+| M1 Hand-written CUDA Q6, packed and plain | Code ready, not run | `prototype/benchmark_gpu.cu` (7 kernels, two row orders) type-checks; never compiled by nvcc. M1 can also be met by `packedjit` kernels (`--level P` and `--level C`). |
+| M2 Generator | Done on CPU | Generates Q6, Q1, Q6 variants and random queries at levels P, A, C; matches DuckDB on the twin at SF 0.01 and 1. Type-checks as CUDA. Not run on a GPU. |
+| M3 Planner, 5 rules, unpack counter | Done on CPU | All five rules with flags, four orders, residual predicates, catalog clipping, kernel counters, exact per-thread/per-warp simulation. Ablation suite `bench --suite planner`. Hardware-independent results at SF 1 in section 9.7. Needs GPU timings. |
+| M4 Baselines, NVRTC + cache, specialization | Harness ready | `bench --suite cache` (E3) and `--suite levels` / level A vs C in the planner suite (specialization) run on the twin and against the CuPy stand-in. Sirius not set up; no GPU numbers. |
 
-Against the deck's schedule (week 3 = M3), the repository is behind, mainly because the code has never run on a GPU. Teammates may have work that is not in this repository; ask.
+The remaining work is almost entirely on a GPU machine (section 13).
 
 ---
 
 ## 13. Next steps, in order
 
-1. **Bring up the GPU (unblocks everything).** On the GPU machine:
+1. **Run `scripts/run_gpu.sh 1` on the GPU machine** (Adithyan's RTX 5070 Ti, or Great Lakes via `sbatch scripts/greatlakes.sbatch`):
    ```sh
    nvidia-smi && nvcc --version                 # CUDA 12.8+ for the RTX 5070 Ti
-   git clone https://github.com/shankhanil007/CSE584_DBMS.git && cd CSE584_DBMS
+   git clone https://github.com/shankhanil007/CSE584_DBMS.git && cd CSE584_DBMS && git checkout shankhanil
    python3 -m venv .venv && source .venv/bin/activate
-   pip install -e '.[dev]' && pip install cupy-cuda12x
-   pytest                                       # expect 194 passed
-   packedjit prepare --sf 1 --out data/sf1
-   packedjit query --data data/sf1 --tpch q6 --backend cuda --check --level P                   # plain
-   packedjit query --data data/sf1 --tpch q6 --backend cuda --check --level C --encoded --late  # packed
-   packedjit fuzz  --data data/sf1 --backend cuda --count 50
-   packedjit bench --data data/sf1 --backend cuda --out results/sf1.csv
+   pip install -e '.[dev]' cupy-cuda12x
+   scripts/run_gpu.sh 1
+   git add -f results/gpu-*/ && git commit -m "GPU results SF 1" && git push
    ```
-   Matching DuckDB on plain and packed Q6 completes M1. `gpu.py` has never run, so expect to fix it; the kernel source is the same text the twin already tests. Commit the CSV (it is ignored by default in `results/`; force-add it or store it elsewhere).
-   Also run `benchmark_gpu.cu` (section 8) as a small nvcc-only check and save its output next to the other prototype outputs.
-2. **Merge the planner into `packedjit`** as `packedjit/planner.py`, between the binder (`sqlfront.py`) and `codegen.py`, working on any Q6-shaped bound query rather than hard-coded predicates. This gives one pipeline as on slide 6.
-3. **Staged filter code generation.** Emit one nested `if` per filter, in the planner's order, unpacking each column just before its test. Without this, rule ① cannot save anything in generated kernels.
-4. **Unpack counter flag.** Count unpacks per thread and per warp (warp vote with `__ballot_sync`). E1 needs "bits read per row and per warp", and it gives hardware-independent numbers even when GPU time is scarce.
-5. **Cost-aware rule ①.** Rank filters by (1 − pass rate) / bit width (per-thread mode) and add a warp-aware mode using 1 − (1 − p)^32. Choose the mode from whether rows are clustered. Cite Hellerstein for the rank, and Funke & Teubner and Paul et al. for divergence.
-6. **Rule ⑤, block skip.** Store min/max per chunk (the encoder already has a chunked layout) and skip whole blocks that cannot pass. Expect a benefit only on sorted data. Cite Moerkotte 1998.
-7. **Rule ②, one unsigned range test.** Cheap to add; expect a small effect.
-8. **On/off flags for all five rules,** then the experiments:
-   - **E1:** a Q6-variant generator (1–5 filters, 1–90% pass rate; build on `fuzz.py`), each rule on/off, TPC-H order and sorted, SF 1 and 10. Compare no optimizations, planner-chosen and hand-tuned.
-   - **E2:** our kernel packed and plain vs. Sirius vs. DuckDB; query time and GPU memory. Check early that Sirius installs on the available GPU; fall back to cuDF.
-   - **E3:** repeated queries with and without the kernel cache; compile time, cache hits, break-even runs. Use `--const-args`.
-   - **Specialization (M4):** level A vs. level C run time and compile time.
-9. **Stretch:** skewed or stale statistics (planner regret), dictionary encoding in the core experiments, level B, per-chunk widths, Nsight Compute counters, a second GPU model.
-10. **Report:** use only numbers from saved outputs, each labeled measured or derived.
+   It stops at the first answer that differs from DuckDB. If it stops in step 3, the problem is in `gpu.py` or CuPy/NVRTC (the kernel text is already tested); fix and rerun. Then `scripts/run_gpu.sh 10`.
+2. **Check the compiler kept the staging:** `cuobjdump -sass` on a planned kernel (or Nsight Compute memory counters for naive vs. planned Q6). See problem 5.
+3. **Nsight Compute** (if counters are allowed): `dram__bytes_read.sum` for naive, `rank` and `warp` orders on TPC-H, sorted and shuffled data, to turn bits-per-warp into measured bytes.
+4. **E2 baselines:** DuckDB timings on the same queries (CPU), and Sirius if it installs on the GPU (else cuDF).
+5. **Analysis for the report:** per-thread vs. per-warp savings by row order; planner order vs. the best order found by trying all (the "hand-tuned" comparison); level A vs. C and the compile-time break-even (`bench.break_even_runs`); cache hits and total time (E3).
+6. **Stretch:** skewed or stale statistics (perturb catalog min/max and measure planner regret), level B, dictionary columns in the core experiments, a second GPU model.
+7. **Report:** use only numbers from saved outputs, each labeled measured or derived.
 
 ---
 
@@ -575,7 +640,7 @@ Against the deck's schedule (week 3 = M3), the repository is behind, mainly beca
 
 ## 15. Open questions
 
-- Did `benchmark_gpu.cu` ever compile and run on Adithyan's laptop, and is there saved output?
+- Did `benchmark_gpu.cu` ever compile and run on Adithyan's laptop, and is there saved output? (The extended version in `prototype/` supersedes it either way.)
 - What is the final report deadline?
 - Does the RTX 5070 Ti have 12 GB or 16 GB of memory?
 - Has the Great Lakes course account been requested?

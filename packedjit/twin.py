@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -99,17 +100,39 @@ def build(kernel: codegen.Kernel, compiler: str = "c++") -> tuple:
     return fn, seconds
 
 
+def compile_seconds(kernel: codegen.Kernel, compiler: str = "c++") -> float:
+    """Time one fresh compilation of a kernel (no in-process cache)."""
+    tag = f"{kernel.signature}-{uuid.uuid4().hex[:8]}"
+    src, lib = _dir() / f"{tag}.cpp", _dir() / f"{tag}.so"
+    src.write_text(twin_source(kernel))
+    start = time.perf_counter()
+    proc = subprocess.run(
+        [compiler, "-std=c++17", "-O2", "-shared", "-fPIC", "-w", "-o", str(lib), str(src)],
+        capture_output=True, text=True,
+    )
+    seconds = time.perf_counter() - start
+    if proc.returncode != 0:
+        raise RuntimeError(f"generated kernel failed to compile:\n{proc.stderr}")
+    return seconds
+
+
 def run(kernel: codegen.Kernel, bound: BoundQuery, cat: Catalog, layout: str | None = None,
-        grid: int = 3, block: int = 5) -> np.ndarray:
+        grid: int = 3, block: int = 5, counters: np.ndarray | None = None) -> np.ndarray:
     """Run a kernel on the CPU and return the raw ``(ngroups, nslots)`` result.
 
     The default 3 blocks of 5 threads is deliberately odd-sized, to exercise
-    the grid-stride loop and the merging of per-thread totals.
+    the grid-stride loop and the merging of per-thread totals. For a kernel
+    that counts unpacks, pass a uint64 array of ``len(kernel.columns)`` as
+    ``counters`` to receive the counts (it is zeroed first).
     """
     fn, _ = build(kernel)
     raw = init_raw(bound)
     out = raw.view(np.uint64)
-    args = codegen.host_args(kernel, cat, out, layout)
+    if kernel.counted:
+        if counters is None:
+            counters = np.zeros(len(kernel.columns), dtype=np.uint64)
+        counters[:] = 0
+    args = codegen.host_args(kernel, cat, out, layout, counters)
     c_args = []
     for p, a in zip(kernel.params, args):
         if isinstance(a, np.ndarray):

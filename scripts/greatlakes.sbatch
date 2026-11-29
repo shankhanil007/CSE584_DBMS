@@ -6,6 +6,9 @@
 #
 # Submit from the repository root:  sbatch scripts/greatlakes.sbatch
 # Override the scale factor:        sbatch --export=ALL,SF=10 scripts/greatlakes.sbatch
+#
+# The job runs scripts/run_gpu.sh, which checks correctness on the GPU first
+# and stops at the first answer that differs from DuckDB.
 
 #SBATCH --job-name=packedjit
 #SBATCH --account=CHANGE_ME_class_account
@@ -13,13 +16,10 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G
-#SBATCH --time=00:30:00
+#SBATCH --time=01:00:00
 #SBATCH --output=results/slurm-%j.out
 
 set -euo pipefail
-
-SF="${SF:-1}"
-DATA="data/sf${SF}"
 mkdir -p results
 
 module purge
@@ -30,12 +30,4 @@ module load python cuda
 #   pip install -e '.[dev]' cupy-cuda12x      # match the loaded CUDA version
 source .venv/bin/activate
 
-nvidia-smi
-[ -f "${DATA}/catalog.json" ] || packedjit prepare --sf "${SF}" --out "${DATA}"
-
-# Correctness first: the GPU path has never been run. Stop if anything differs
-# from DuckDB.
-packedjit fuzz --data "${DATA}" --backend cuda --count 50 --seed 1
-
-packedjit bench --data "${DATA}" --backend cuda --repeats 20 \
-    --out "results/bench-sf${SF}-${SLURM_JOB_ID}.csv"
+scripts/run_gpu.sh "${SF:-1}"

@@ -1,9 +1,15 @@
 """CuPy runtime: compile with NVRTC, cache, transfer columns, launch, time.
 
-UNTESTED. This module was written on a machine without an NVIDIA GPU and has
-never been run. Treat every line as unverified until it has passed
-``packedjit fuzz --backend cuda`` on a real GPU. The kernel source it
-compiles is the same text the CPU twin tests.
+NOT YET RUN ON A GPU. This module was written on a machine without an NVIDIA
+GPU. It is tested against a stand-in for CuPy (tests/fake_cupy.py) that runs
+kernels through the CPU twin, which checks the argument order, buffers,
+counters and result decoding, but not CuPy itself, NVRTC or the GPU. Treat
+it as unverified until ``packedjit fuzz --backend cuda`` passes on a real GPU.
+The kernel source it compiles is the same text the CPU twin tests, and the
+test suite also type-checks that text as CUDA device code with clang.
+
+Timing uses CUDA events around the launch, so it covers the kernel only:
+columns are already on the device and the result is not yet copied back.
 """
 
 from __future__ import annotations
@@ -63,13 +69,16 @@ class GpuRuntime:
             self._device[key] = self.cp.asarray(array)
         return self._device[key]
 
-    def device_args(self, kernel: codegen.Kernel, cat: Catalog, d_out, layout: str | None = None):
+    def device_args(self, kernel: codegen.Kernel, cat: Catalog, d_out, layout: str | None = None,
+                    d_counters=None):
         layout = codegen.layout_for(kernel.options, layout)
         host = codegen.host_args(kernel, cat, None, layout)
         args = []
         for p, a in zip(kernel.params, host):
             if p.bind[0] == "out":
                 args.append(d_out)
+            elif p.bind[0] == "counters":
+                args.append(d_counters)
             elif isinstance(a, np.ndarray):
                 args.append(self._to_device((str(cat.path), layout, *p.bind), a))
             else:
@@ -88,28 +97,40 @@ class GpuRuntime:
 
     def run(self, kernel: codegen.Kernel, bound: BoundQuery, cat: Catalog,
             layout: str | None = None, repeats: int = 1, block: int = DEFAULT_BLOCK,
-            grid: int | None = None) -> tuple[np.ndarray, list[float]]:
+            grid: int | None = None, counters: np.ndarray | None = None
+            ) -> tuple[np.ndarray, list[float]]:
         """Run a kernel. Returns the raw result and the time of each repeat.
 
-        Times cover the kernel only: columns are already on the device and
-        the result is not yet copied back.
+        Times cover the kernel only (CUDA events around the launch). For a
+        kernel that counts unpacks, ``counters`` (uint64, one entry per
+        ``kernel.columns``) receives the counts of the last repeat.
         """
+        if block % 32:
+            raise ValueError("block size must be a multiple of 32, so warps cover aligned rows")
         fn = self.compile(kernel)
         if grid is None:
             grid = max(1, min((cat.n + block - 1) // block, MAX_GRID))
         start_values = init_raw(bound).view(np.uint64).ravel()
         d_out = self.cp.asarray(start_values)
-        args = self.device_args(kernel, cat, d_out, layout)
+        zero_counts = np.zeros(len(kernel.columns), dtype=np.uint64)
+        d_counters = self.cp.asarray(zero_counts) if kernel.counted else None
+        args = self.device_args(kernel, cat, d_out, layout, d_counters)
 
+        begin, end = self.cp.cuda.Event(), self.cp.cuda.Event()
         seconds = []
         for _ in range(repeats):
             d_out.set(start_values)
+            if d_counters is not None:
+                d_counters.set(zero_counts)
             self.synchronize()
-            start = time.perf_counter()
+            begin.record()
             fn((grid,), (block,), args)
-            self.synchronize()  # the launch returns before the kernel finishes
-            seconds.append(time.perf_counter() - start)
+            end.record()
+            end.synchronize()  # the launch returns before the kernel finishes
+            seconds.append(self.cp.cuda.get_elapsed_time(begin, end) / 1e3)
         raw = self.cp.asnumpy(d_out).view(np.int64).reshape(bound.ngroups, bound.nslots)
+        if counters is not None and d_counters is not None:
+            counters[:] = self.cp.asnumpy(d_counters)
         return raw, seconds
 
     def describe(self) -> str:
