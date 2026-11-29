@@ -1,0 +1,1 @@
+CuPy 14.2.0, CUDA runtime 12090, NVIDIA GeForce RTX 5070 Ti Laptop GPU, compute capability 12.0

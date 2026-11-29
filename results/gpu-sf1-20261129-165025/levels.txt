@@ -1,0 +1,27 @@
+NVIDIA GeForce RTX 5070 Ti Laptop GPU, 11.9 GiB (10.8 GiB free), CuPy 14.2.0
+data: 6,001,215 rows in tpch order; suite levels
+query           config                                   vals/row bits/thr bits/warp compile ms    run ms     MiB  ok
+---------------------------------------------------------------------------------------------------------------------
+q6              P/plain                                      4.00   128.00    128.00      208.1     0.154   91.57  yes
+q6              P+late/plain                                 3.02    96.61    108.92      166.5     0.177   91.57  yes
+q6              A/uniform                                    4.00    46.00     46.00       75.2     0.137   32.91  yes
+q6              A+late/uniform                               3.02    22.46     31.69       76.9     0.132   32.91  yes
+q6              A/chunked                                    4.00    46.00     46.00       70.2     0.171   33.45  yes
+q6              A+late/chunked                               3.02    22.46     31.69       75.0     0.134   33.45  yes
+q6              C/uniform                                    4.00    46.00     46.00       95.1     0.123   32.91  yes
+q6              C+enc/uniform                                4.00    46.00     46.00      100.0     0.124   32.91  yes
+q6              C+late/uniform                               3.02    22.46     31.69       94.2     0.123   32.91  yes
+q6              C+enc+late/uniform                           3.02    22.46     31.69       96.2     0.124   32.91  yes
+q6              C+enc+late+args/uniform                      3.02    22.46     31.69      112.2     0.123   32.91  yes
+q1              P/plain                                      7.00   224.00    224.00      122.9     8.315  160.25  yes
+q1              P+late/plain                                 6.92   221.29    224.00      107.8     8.312  160.25  yes
+q1              A/uniform                                    7.00    53.00     53.00       95.6     8.358   37.92  yes
+q1              A+late/uniform                               6.92    52.42     53.00      106.9     8.372   37.92  yes
+q1              A/chunked                                    7.00    53.00     53.00       96.4     8.359   38.86  yes
+q1              A+late/chunked                               6.92    52.42     53.00       98.7     8.367   38.86  yes
+q1              C/uniform                                    7.00    53.00     53.00       92.2     8.321   37.92  yes
+q1              C+enc/uniform                                7.00    53.00     53.00       82.0     8.325   37.92  yes
+q1              C+late/uniform                               6.92    52.42     53.00       85.0     8.322   37.92  yes
+q1              C+enc+late/uniform                           6.92    52.42     53.00       82.8     8.322   37.92  yes
+q1              C+enc+late+args/uniform                      6.92    52.42     53.00       83.4     8.319   37.92  yes
+wrote results/gpu-sf1-20261129-165025/levels.csv

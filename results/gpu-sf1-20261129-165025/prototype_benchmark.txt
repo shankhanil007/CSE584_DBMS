@@ -1,0 +1,44 @@
+1. Extracting TPC-H SF=1 lineitem table from DuckDB...
+
+=== TABLE 1: CATALOG METADATA & BIT-PACKED FOOTPRINT ===
+l_shipdate       | min=    8036 | max=     10561 | base=    8036 | bit_width=12 bits
+l_discount       | min=       0 | max=        10 | base=       0 | bit_width= 4 bits
+l_quantity       | min=       1 | max=        50 | base=       1 | bit_width= 6 bits
+l_extendedprice  | min=   90100 | max=  10494950 | base=   90100 | bit_width=24 bits
+Plain Size:  128 bits/row (91.57 MB)
+Packed Size:  46 bits/row (32.91 MB) -> 2.78x compression
+
+=== TABLE 2: ENCODING-AWARE PLANNER SELECTIVITY & UNPACK COUNTS ===
+Stage 1 (l_shipdate  ) | Est=14.45% | Actual=15.15% | EncBounds=[730, 1094] | Unpacked=6,001,215 -> Passed=909,455
+Stage 2 (l_discount  ) | Est=27.27% | Actual=27.29% | EncBounds=[5, 7] | Unpacked=909,455 -> Passed=248,078
+Stage 3 (l_quantity  ) | Est=46.00% | Actual=45.97% | EncBounds=[0, 22] | Unpacked=248,078 -> Passed=114,160
+
+Naive Eager Unpacked Values:   24,004,860 (4.00 vals/row)
+Reverse Order Unpacked Values: 9,626,446 (1.60 vals/row)
+Planner Order Unpacked Values: 7,272,908 (1.21 vals/row) -> 69.7% reduction vs Naive!
+Ground-Truth Q6 Revenue (scaled int64): 1231410782283
+
+=== TABLE 3: SORTED VS. SHUFFLED DATA (BIT-PACKING VS. RLE) ===
+l_shipdate       | BitPack: 12 bits/row | RLE Sorted:   0.04 bits/row | RLE Shuffled:  95.96 bits/row
+l_discount       | BitPack:  4 bits/row | RLE Sorted:  87.26 bits/row | RLE Shuffled:  87.27 bits/row
+l_quantity       | BitPack:  6 bits/row | RLE Sorted:  94.08 bits/row | RLE Shuffled:  94.08 bits/row
+l_extendedprice  | BitPack: 24 bits/row | RLE Sorted:  96.00 bits/row | RLE Shuffled:  96.00 bits/row
+
+Exporting binary columns and generated CUDA header...
+Done! Generated generated_q6_constants.cuh and binary column files.
+=== A. CORRECTNESS vs DUCKDB TPC-H Q6 ===
+DuckDB Q6 revenue:     123141078.2283
+Our planner revenue:   123141078.2283
+Match: PASS
+
+=== B. BIT-PACK ROUND TRIP (packed .bin -> values) ===
+l_shipdate       | 12-bit packed == plain int32: PASS
+l_discount       |  4-bit packed == plain int32: PASS
+l_quantity       |  6-bit packed == plain int32: PASS
+l_extendedprice  | 24-bit packed == plain int32: PASS
+
+=== C. THREAD-LEVEL vs WARP-LEVEL UNPACK WORK (planner order) ===
+layout           | thread vals/row | warp vals/row | warp bits/row | warps reading price
+sorted by date   |            1.21 |          1.45 |          17.1 |  14.9%
+shuffled         |            1.21 |          3.19 |          31.4 |  45.9%
+(naive eager unpack = 4.00 vals/row, 46 bits/row at both levels)
