@@ -8,11 +8,11 @@ project for CSE 584, Fall 2026. **Start with
 (spec, status, results, next steps). [HANDOFF.md](HANDOFF.md) is the older
 October plan. **What to do now: [NEXT_STEPS.md](NEXT_STEPS.md).**
 
-**Status.** Everything runs and is tested on a laptop without a GPU (260
-tests). The GPU path (`packedjit/gpu.py`) is tested against a CuPy stand-in
-and every generated kernel type-checks as CUDA with clang, but **nothing has
-run on a real GPU yet**. To do that, run `scripts/run_gpu.sh` on a GPU
-machine (see "First run on a GPU").
+**Status.** Everything runs and is tested on a laptop without a GPU (273
+tests). On 29 Nov we also ran it on Adi's RTX 5070 Ti at SF 1 and Q6, Q1
+and 50 random queries matched DuckDB (see `results/gpu-sf1-*`). Still left
+on the GPU: the SF 10 run (`scripts/run_gpu.sh 10`), Sirius or cuDF, and
+checking a planned kernel with `cuobjdump -sass`.
 
 ## Setup
 
@@ -42,8 +42,10 @@ packedjit fuzz --data data/sf0.1 --count 50                   # random queries a
 packedjit bench --data data/sf0.1 --suite planner --variants --out planner.csv   # E1
 packedjit bench --data data/sf0.1 --suite levels --out levels.csv                # specialization matrix
 packedjit bench --data data/sf0.1 --suite cache --count 20 --out cache.csv       # E3
-packedjit regret --data data/sf0.1 --variants --zone --out regret.csv             # planner vs. best of all orders
+packedjit regret --data data/sf0.1 --variants --zone --out regret.csv             # planner order vs. best order
 packedjit regret --data data/sf0.1_shuffled --stats data/sf0.1_sorted --drift 0.5  # stale statistics
+packedjit skew --data data/sf0.1 --out data/sf0.1_skewed --theta 3                 # skewed copy of the data
+packedjit regret --data data/sf0.1_skewed --variants --zone                        # regret on skewed data
 ```
 
 `query`, `fuzz` and `bench` take `--backend`:
@@ -91,15 +93,15 @@ depend on row order.
 | `packedjit/codegen.py` | Generate the kernel source. |
 | `packedjit/twin.py` | Compile that source as C++ with a small CUDA shim and run it on the CPU. |
 | `packedjit/numpy_ref.py` | Independent reference executor. |
-| `packedjit/gpu.py` | CuPy runtime: NVRTC compile, cache, transfer, launch, CUDA-event timing. **Not yet run on a GPU.** |
+| `packedjit/gpu.py` | CuPy runtime: NVRTC compile, cache, transfer, launch, CUDA-event timing. Tested on an RTX 5070 Ti (CuPy 14.2) at SF 1. |
 | `packedjit/result.py` | Turn raw accumulators into rows; compare rows with DuckDB. |
 | `packedjit/engine.py` | Run one query or kernel on a chosen backend. |
 | `packedjit/fuzz.py` | Random-query tester (15 configurations per query, planner included). |
 | `packedjit/variants.py` | Q6 variants: 1 to 5 filters, 1% to 90% pass rate (experiment E1). |
 | `packedjit/bench.py` | Experiment suites (levels, planner, cache) and CSV output. |
-| `packedjit/regret.py` | Planner regret: tries every filter order, counts exactly what each reads, and compares the planner's choice with the best; can plan with stale statistics (`--drift`, `--stats`). |
+| `packedjit/regret.py` | Planner regret: tries every filter order and compares the planner's order with the best one. Also tests old statistics (`--drift`, `--stats`) and skewed data (`skew`). |
 | `packedjit/queries.py` | TPC-H queries 1 and 6. |
-| `scripts/duckdb_baseline.py` | DuckDB CPU timing of Q6 and Q1 (E2 baseline): 5 warm-ups, 25 runs, median. |
+| `scripts/duckdb_baseline.py` | Times Q6 and Q1 in DuckDB on the CPU for E2 (5 warm-up runs, 25 runs, median). |
 | `prototype/` | The midterm planner prototype, its recorded outputs, and the hand-written GPU benchmark `benchmark_gpu.cu`. See `prototype/README.md`. |
 | `scripts/run_gpu.sh` | Everything to run on a GPU machine, in order. |
 | `scripts/greatlakes.sbatch` | Slurm job that runs `run_gpu.sh` on Great Lakes (untested). |

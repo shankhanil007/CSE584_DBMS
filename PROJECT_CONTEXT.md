@@ -620,8 +620,8 @@ The remaining work is almost entirely on a GPU machine (section 13).
 2. **Check the compiler kept the staging:** `cuobjdump -sass` on a planned kernel (or Nsight Compute memory counters for naive vs. planned Q6). See problem 5.
 3. **Nsight Compute** (if counters are allowed): `dram__bytes_read.sum` for naive, `rank` and `warp` orders on TPC-H, sorted and shuffled data, to turn bits-per-warp into measured bytes.
 4. **E2 baselines:** DuckDB timings on the same queries (CPU), and Sirius if it installs on the GPU (else cuDF).
-5. **Analysis for the report:** per-thread vs. per-warp savings by row order; planner order vs. the best order found by trying all (the "hand-tuned" comparison; tool: `packedjit regret`, added 2026-11-29 by Jaya); level A vs. C and the compile-time break-even (`bench.break_even_runs`); cache hits and total time (E3).
-6. **Stretch:** skewed or stale statistics (stale min/max and stale zone maps: `packedjit regret --drift` / `--stats`; skewed data still to do), level B, dictionary columns in the core experiments, a second GPU model.
+5. **Analysis for the report:** per-thread vs. per-warp savings by row order; planner order vs. the best order found by trying all (the "hand-tuned" comparison, done with `packedjit regret`, Jaya, 29 Nov); level A vs. C and the compile-time break-even (`bench.break_even_runs`); cache hits and total time (E3).
+6. **Stretch:** skewed or stale statistics (done with `packedjit regret --drift`, `--stats` and `packedjit skew`), level B, dictionary columns in the core experiments, a second GPU model.
 7. **Report:** use only numbers from saved outputs, each labeled measured or derived.
 
 ---

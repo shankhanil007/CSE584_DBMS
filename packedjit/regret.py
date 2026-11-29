@@ -1,32 +1,26 @@
-"""Planner regret: how far each planner order is from the best possible order.
+"""Planner regret: how far is the planner's filter order from the best order?
 
-The planner chooses a filter order from catalog facts only (min/max and zone
-maps). This module answers two questions from the project plan:
+The planner picks the filter order using only the catalog (min/max and zone
+maps). To check how good that choice is, we try every possible order, count
+exactly how many bits each one reads (with planner.simulate), and take the
+cheapest one as the best. Regret = bits read by the planner's order minus
+bits read by the best order. We look at per thread and per warp separately
+because the best order is not the same for both.
 
-1. **Planner vs. hand-tuned (E1).** Try *every* order of the filter stages,
-   count exactly what each kernel reads with ``planner.simulate``, and take
-   the cheapest as the "oracle" (the best a person tuning by hand could do).
-   The *regret* of an order is its cost minus the oracle's cost. Per thread
-   and per warp are judged separately, since their best orders differ.
+We also test the planner when its statistics are wrong:
 
-2. **Stale statistics (stretch goal).** Plan with statistics that are out of
-   date, then measure on the real data:
+- drift: min/max of the filter columns are made wider by a random amount
+  (up to drift * range on each side), like old statistics.
+- stats: plan with another catalog, for example zone maps from sorted data
+  when the data is actually shuffled.
+- skewed data (skewed_catalog): values are pushed toward the column minimum
+  with min + span * ((v - min) / span) ** theta. Min and max do not change,
+  so the planner still thinks the data is uniform, but the real pass rates
+  are different from its estimates.
 
-   - ``drift``: every filter column's recorded min/max is widened by a random
-     fraction (up to ``drift`` of its range on each side), as if the
-     statistics came from different data. Selectivity estimates go wrong,
-     so the order can change. Widening never drops a bound the real data
-     needs, so answers stay correct.
-   - ``stats``: plan with another catalog's statistics, for example zone
-     maps from data sorted by ship date while the data is really shuffled.
-     The warp order then believes rows are clustered when they are not.
-
-   Zone maps used to *skip* chunks always come from the real data (they are
-   rebuilt with each block), so block skipping stays correct; stale stats
-   only mislead the planner's choices.
-
-Counts are exact and do not depend on the hardware, like the rest of
-``planner.simulate``'s output.
+Block skipping always uses the real zone maps, so answers stay correct.
+Wrong statistics only change which order the planner picks. All counts are
+exact and do not depend on the hardware.
 """
 
 from __future__ import annotations
@@ -35,17 +29,18 @@ import dataclasses
 import itertools
 import random
 
+import numpy as np
+
 from . import planner
+from . import catalog as catalog_mod
 from .catalog import Catalog
 from .planner import MAX_PERMUTE, Plan
 from .sqlfront import BoundQuery
 
 
 class PlanningStats:
-    """A view of a catalog for planning only, with some column min/max replaced.
-
-    Everything else (zone maps, widths, row counts) is forwarded to ``base``.
-    """
+    """Catalog used only for planning, with some min/max values changed.
+    Everything else comes from the real catalog."""
 
     def __init__(self, base, minmax: dict[str, tuple[int, int]] | None = None):
         self._base = base
@@ -63,7 +58,7 @@ class PlanningStats:
 
 
 def drifted_stats(cat: Catalog, columns, drift: float, seed: int = 0) -> PlanningStats:
-    """Widen each column's min/max by up to ``drift`` of its range on each side."""
+    """Make min/max wider by up to drift * range on each side."""
     if drift < 0:
         raise ValueError("drift must be >= 0")
     rng = random.Random(seed)
@@ -76,8 +71,48 @@ def drifted_stats(cat: Catalog, columns, drift: float, seed: int = 0) -> Plannin
     return PlanningStats(cat, minmax)
 
 
+SKEW_KINDS = ("int", "decimal", "date")
+
+
+def skewed_catalog(cat: Catalog, out_dir, columns, theta: float = 3.0) -> Catalog:
+    """Save a copy of the data with these columns skewed toward the minimum.
+    There is no DuckDB copy, so query --check does not work on it. regret
+    does not need it because it only counts reads and checks that every
+    order passes the same rows."""
+    if theta <= 0:
+        raise ValueError("theta must be > 0")
+    columns = set(columns)
+    raw = {}
+    for name, col in cat.columns.items():
+        values = cat.plain(name).astype(np.int64)
+        if name in columns:
+            if col.kind not in SKEW_KINDS:
+                raise ValueError(f"cannot skew {col.kind} column {name!r}")
+            span = col.max - col.min
+            if span > 0:
+                frac = (values - col.min) / span
+                values = col.min + np.rint(frac ** theta * span).astype(np.int64)
+        raw[name] = (col.kind, col.scale, values, col.dictionary)
+    order = f"{cat.order}, skewed theta={theta:g}"
+    return catalog_mod.build(out_dir, cat.table, raw, cat.chunk_shift, cat.skipped, order)
+
+
+def selectivity_error(plan: Plan, cat: Catalog) -> float:
+    """Biggest difference between estimated and real pass rate of a stage."""
+    worst = 0.0
+    for s in plan.stages:
+        v = cat.decode(s.col, "plain")
+        ok = np.ones(v.shape, dtype=bool)
+        if s.lo is not None:
+            ok &= v >= s.lo
+        if s.hi is not None:
+            ok &= v <= s.hi
+        worst = max(worst, abs(s.est_sel - float(ok.mean())) if v.size else 0.0)
+    return worst
+
+
 def _for_real_data(plan: Plan, cat: Catalog) -> Plan:
-    """Use the real zone maps to decide which stages may skip chunks."""
+    """Decide block skipping with the real zone maps."""
     zone_cols = tuple(s.col for s in plan.stages if not planner._zone_ok(s, cat).all())
     return dataclasses.replace(plan, zone_columns=zone_cols)
 
@@ -93,7 +128,7 @@ def _measure(bound, cat, plan, zone_skip, level, layout) -> dict:
 
 def all_orders(bound: BoundQuery, cat: Catalog, zone_skip: bool = False, level: str = "C",
                layout: str | None = None) -> list[dict]:
-    """Exact cost of every order of the query's filter stages on the real data."""
+    """Try every order of the filters and count what each one reads."""
     base = planner.make_plan(bound, cat, "sql", level, layout, zone_skip=zone_skip)
     if base.never or len(base.stages) > MAX_PERMUTE:
         return [_measure(bound, cat, base, zone_skip, level, layout)]
@@ -106,12 +141,9 @@ def all_orders(bound: BoundQuery, cat: Catalog, zone_skip: bool = False, level: 
 
 def regret(bound: BoundQuery, cat: Catalog, stats=None, zone_skip: bool = False,
            level: str = "C", layout: str | None = None, name: str = "") -> list[dict]:
-    """One record per planner order: its exact cost and its regret.
-
-    ``stats`` is what the planner sees (default: the real catalog). Costs are
-    always measured on ``cat``. Raises if any plan changes the answer, which
-    would mean stale statistics broke correctness.
-    """
+    """For each planner order, return its cost and its regret.
+    stats is what the planner sees (the real catalog by default). Costs are
+    always counted on cat. Fails if some plan gives a different answer."""
     stats = cat if stats is None else stats
     perms = all_orders(bound, cat, zone_skip, level, layout)
     best_thread = min(p["thread_bits"] for p in perms)
@@ -131,12 +163,13 @@ def regret(bound: BoundQuery, cat: Catalog, stats=None, zone_skip: bool = False,
             "thread_regret": m["thread_bits"] - best_thread,
             "warp_bits": m["warp_bits"], "best_warp_bits": best_warp,
             "warp_regret": m["warp_bits"] - best_warp,
+            "sel_error_max": selectivity_error(plan, cat),
         })
     return rows
 
 
 def summarize(records: list[dict]) -> list[dict]:
-    """Per order: mean regret, worst regret, and how often it found the best."""
+    """For each order: average regret, worst regret, and how many times it was the best."""
     out = []
     for order in planner.ORDERS:
         rs = [r for r in records if r["order"] == order]
@@ -157,6 +190,7 @@ def summarize(records: list[dict]) -> list[dict]:
             "warp_regret_max": max(r["warp_regret"] for r in rs),
             "warp_regret_pct": pct("warp_regret", "best_warp_bits"),
             "warp_best": sum(r["warp_regret"] <= 1e-9 for r in rs),
+            "sel_error_mean": sum(r.get("sel_error_max", 0.0) for r in rs) / n,
         })
     return out
 
@@ -170,6 +204,9 @@ def format_summary(summary: list[dict]) -> str:
             f"{s['order']:<12}{s['queries']:>8} | {s['thread_regret_mean']:>20.2f}{s['thread_regret_max']:>8.2f}"
             f"{s['thread_regret_pct']:>7.1f}%{s['thread_best']:>6} | {s['warp_regret_mean']:>18.2f}"
             f"{s['warp_regret_max']:>8.2f}{s['warp_regret_pct']:>7.1f}%{s['warp_best']:>6}")
-    lines.append("regret = bits read per row above the best of all filter orders (exact counts); "
-                 "best = queries where the order was optimal")
+    if summary:
+        err = sum(s["sel_error_mean"] for s in summary) / len(summary)
+        lines.append(f"pass-rate estimates: worst stage is off by {err:.1%} on average")
+    lines.append("regret = extra bits per row compared to the best filter order; "
+                 "best = number of queries where this order was the best")
     return "\n".join(lines)

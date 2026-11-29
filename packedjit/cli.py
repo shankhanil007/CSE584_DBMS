@@ -1,4 +1,4 @@
-"""Command line: prepare / info / query / show-code / plan / variants / fuzz / bench / regret."""
+"""Command line: prepare / info / query / show-code / plan / variants / fuzz / bench / regret / skew."""
 
 from __future__ import annotations
 
@@ -175,7 +175,7 @@ def cmd_bench(args) -> int:
 
 
 def cmd_regret(args) -> int:
-    """Planner regret against the best of all filter orders (exact counts)."""
+    """Compare planner orders with the best filter order."""
     cat = Catalog.load(args.data)
     real_stats = Catalog.load(args.stats) if args.stats else cat
     level = args.level
@@ -185,7 +185,7 @@ def cmd_regret(args) -> int:
     if args.stats:
         stale.append(f"statistics from {real_stats.path} ({real_stats.order} order)")
     if args.drift:
-        stale.append(f"min/max widened by up to {args.drift:.0%} per side (seed {args.stats_seed})")
+        stale.append(f"min/max made wider by up to {args.drift:.0%} on each side (seed {args.stats_seed})")
     print(f"data: {cat.n:,} rows in {cat.order} order, level {level}"
           f"{', block skip' if args.zone else ''}")
     print("planner statistics: " + ("; ".join(stale) if stale else "up to date"))
@@ -210,6 +210,16 @@ def cmd_regret(args) -> int:
             writer.writeheader()
             writer.writerows(records)
         print(f"wrote {args.out}")
+    return 0
+
+
+def cmd_skew(args) -> int:
+    """Make a skewed copy of the data."""
+    cat = Catalog.load(args.data)
+    cols = args.columns or [c for c in variants.CANDIDATES if c in cat.columns]
+    out = regret.skewed_catalog(cat, args.out, cols, args.theta)
+    print(f"wrote {out.n:,} rows to {out.path} ({out.order}); skewed: {', '.join(cols)}")
+    print("note: no DuckDB copy here, so query --check will not work on this data")
     return 0
 
 
@@ -279,7 +289,7 @@ def main(argv=None) -> int:
     p.add_argument("--out", help="CSV file to write")
     p.set_defaults(func=cmd_bench)
 
-    p = sub.add_parser("regret", help="compare planner orders with the best of all orders")
+    p = sub.add_parser("regret", help="compare planner orders with the best order")
     p.add_argument("--data", required=True)
     p.add_argument("--queries", nargs="+", choices=sorted(queries.TPCH), help="default: q6")
     p.add_argument("--variants", action="store_true", help="add the Q6 variants (E1)")
@@ -288,11 +298,19 @@ def main(argv=None) -> int:
     p.add_argument("--zone", action="store_true", help="include block skipping")
     p.add_argument("--stats", help="plan with this catalog's statistics (stale zone maps)")
     p.add_argument("--drift", type=float, default=0.0,
-                   help="widen filter columns' min/max by up to this fraction per side")
+                   help="make filter columns' min/max wider by up to this fraction")
     p.add_argument("--stats-seed", type=int, default=0, help="seed for --drift")
     p.add_argument("--verbose", action="store_true", help="print every query and order")
     p.add_argument("--out", help="CSV file to write")
     p.set_defaults(func=cmd_regret)
+
+    p = sub.add_parser("skew", help="make a skewed copy of the data (for regret)")
+    p.add_argument("--data", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--theta", type=float, default=3.0,
+                   help="how much skew: 1 = no change, bigger = more values near the minimum")
+    p.add_argument("--columns", nargs="+", help="default: the Q6 variant filter columns")
+    p.set_defaults(func=cmd_skew)
 
     args = parser.parse_args(argv)
     try:
