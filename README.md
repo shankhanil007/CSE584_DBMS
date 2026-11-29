@@ -1,8 +1,10 @@
 # packedjit
 
 A query compiler that generates fused GPU kernels reading bit-packed columns
-directly. Course project for CSE 584, Fall 2026. Background, scope and the
-research question are in [HANDOFF.md](HANDOFF.md).
+directly. Course project for CSE 584, Fall 2026. **Start with
+[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md)**: the complete, current briefing
+(spec, status, results, next steps). [HANDOFF.md](HANDOFF.md) is the older
+October plan.
 
 **Status.** Everything except the GPU launch path runs and is tested on a
 laptop without a GPU. `packedjit/gpu.py` and `scripts/greatlakes.sbatch` have

@@ -1,5 +1,7 @@
 # Handoff: compressed-domain query compilation for GPUs
 
+> **Superseded.** This is the October 2026 plan, kept for history. The current, complete briefing is [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md).
+
 This file carries a project over from an earlier Claude session so a new session can continue the work. It was written on 2026-10-08 and updated the same day after a first implementation session. **Code now exists for everything except a tested GPU path; see section 9 for the exact status.** Section 4 was written as a plan before any code; where the code differs, section 9 says so.
 
 ## 1. What the project is
