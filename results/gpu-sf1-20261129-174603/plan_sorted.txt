@@ -1,0 +1,20 @@
+lineitem: 6,001,215 rows in sorted:l_shipdate order, level C, layout uniform
+order: warp
+stage 1: l_discount in [5, 7]  est. pass 27.27%  4 bits
+stage 2: l_quantity in [-inf, 23]  est. pass 46.00%  6 bits
+stage 3: l_shipdate in [8766, 9130]  est. pass 14.45%  12 bits
+zone maps can skip chunks on: l_shipdate
+model: 7.14 filter bits/row per thread, 3.31 per warp
+
+stage  column             est. pass   actual   rows tested   rows passed
+1      l_discount            27.27%   27.29%     6,001,215     1,637,557
+2      l_quantity            46.00%   45.97%     1,637,557       752,249
+3      l_shipdate            14.45%   15.15%       752,249       114,160
+
+what each kernel reads (late unpacking of other columns, block skip), counted exactly:
+plan          stage order                                  vals/row bits/row thread bits/row warp chunks skipped
+off (naive)   all columns, then filter                         4.00           46.00         46.00        0/5,861
+sql           l_shipdate > l_discount > l_quantity             0.36            3.13          6.92    4,972/5,861
+selectivity   l_shipdate > l_discount > l_quantity             0.36            3.13          6.92    4,972/5,861
+rank          l_discount > l_quantity > l_shipdate             0.23            1.54          6.90    4,972/5,861
+warp          l_discount > l_quantity > l_shipdate             0.23            1.54          6.90    4,972/5,861
