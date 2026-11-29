@@ -1,0 +1,19 @@
+lineitem: 59,986,052 rows in tpch order, level C, layout uniform
+order: warp
+stage 1: l_shipdate in [8766, 9130]  est. pass 14.45%  12 bits
+stage 2: l_discount in [5, 7]  est. pass 27.27%  4 bits
+stage 3: l_quantity in [-inf, 23]  est. pass 46.00%  6 bits
+model: 12.81 filter bits/row per thread, 20.36 per warp
+
+stage  column             est. pass   actual   rows tested   rows passed
+1      l_shipdate            14.45%   15.17%    59,986,052     9,099,165
+2      l_discount            27.27%   27.28%     9,099,165     2,480,002
+3      l_quantity            46.00%   46.00%     2,480,002     1,139,264
+
+what each kernel reads (late unpacking of other columns, block skip), counted exactly:
+plan          stage order                                  vals/row bits/row thread bits/row warp chunks skipped
+off (naive)   all columns, then filter                         4.00           46.00         46.00        0/58,581
+sql           l_shipdate > l_discount > l_quantity             1.21           13.31         28.55        0/58,581
+selectivity   l_shipdate > l_discount > l_quantity             1.21           13.31         28.55        0/58,581
+rank          l_discount > l_quantity > l_shipdate             1.42            7.60         31.51        0/58,581
+warp          l_shipdate > l_discount > l_quantity             1.21           13.31         28.55        0/58,581
