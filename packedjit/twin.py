@@ -1,9 +1,19 @@
 """CPU twin: compile the generated kernel source as plain C++ and run it.
 
 A small shim defines the CUDA names the kernel uses (``__global__``,
-``blockIdx``, ``atomicAdd`` and so on). A driver then calls the kernel once
-for every (block, thread) pair, one after another. This tests the generated
-source itself on a machine without a GPU. It says nothing about GPU speed.
+``blockIdx``, ``atomicAdd`` and so on). This tests the generated source
+itself on a machine without a GPU. It says nothing about GPU speed.
+
+Two drivers:
+
+- A kernel whose threads never wait for each other is called once for every
+  (block, thread) pair, one after another.
+- A kernel that uses warp shuffles or ``__syncthreads`` (the warp and block
+  reductions) runs one block at a time with one OS thread per CUDA thread.
+  ``__syncthreads`` waits for the whole block and ``__shfl_down_sync`` for
+  the warp, through real barriers, so the cooperative code runs as written.
+  This is stricter than CUDA in one way: every thread of a warp must call
+  each shuffle, which the generated kernels always do.
 """
 
 from __future__ import annotations
@@ -29,16 +39,58 @@ SHIM = """\
 #define __global__
 #define __device__ static
 #define __forceinline__ inline __attribute__((always_inline))
+#define __shared__ static  // one block runs at a time, so one copy is enough
 struct twin_dim3 { unsigned int x, y, z; };
-static twin_dim3 blockIdx, threadIdx, blockDim, gridDim;
+static __thread twin_dim3 blockIdx, threadIdx;
+static twin_dim3 blockDim, gridDim;
 static inline unsigned long long atomicAdd(unsigned long long* p, unsigned long long v) {
-    const unsigned long long old = *p; *p = old + v; return old;
+    return __atomic_fetch_add(p, v, __ATOMIC_RELAXED);
 }
 static inline long long atomicMin(long long* p, long long v) {
-    const long long old = *p; if (v < old) *p = v; return old;
+    long long old = __atomic_load_n(p, __ATOMIC_RELAXED);
+    while (v < old && !__atomic_compare_exchange_n(p, &old, v, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+    return old;
 }
 static inline long long atomicMax(long long* p, long long v) {
-    const long long old = *p; if (v > old) *p = v; return old;
+    long long old = __atomic_load_n(p, __ATOMIC_RELAXED);
+    while (v > old && !__atomic_compare_exchange_n(p, &old, v, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+    return old;
+}
+"""
+
+# Only for kernels whose threads cooperate: one OS thread per CUDA thread,
+# with barriers for __syncthreads (whole block) and __shfl_down_sync (warp).
+COOPERATIVE_SHIM = """\
+#include <pthread.h>
+struct twin_barrier {
+    pthread_mutex_t m; pthread_cond_t cv; unsigned n, waiting, round;
+    void init(unsigned count) {
+        pthread_mutex_init(&m, 0); pthread_cond_init(&cv, 0); n = count; waiting = round = 0;
+    }
+    void wait() {
+        pthread_mutex_lock(&m);
+        const unsigned r = round;
+        if (++waiting == n) { waiting = 0; ++round; pthread_cond_broadcast(&cv); }
+        else while (round == r) pthread_cond_wait(&cv, &m);
+        pthread_mutex_unlock(&m);
+    }
+};
+static twin_barrier twin_block_barrier;
+static twin_barrier twin_warp_barriers[32];
+// Two exchange slots per thread, used in turn: a thread can write the next
+// shuffle's value while a slower lane still reads this one, and cannot get
+// two shuffles ahead because each shuffle waits for the whole warp.
+static long long twin_lanes[2][1024];
+static __thread int twin_turn;
+static inline void __syncthreads() { twin_block_barrier.wait(); }
+static inline long long __shfl_down_sync(unsigned int mask, long long v, unsigned int d) {
+    (void)mask;  // generated kernels always use the full warp
+    const unsigned int t = threadIdx.x, lane = t & 31;
+    long long* slots = twin_lanes[twin_turn];
+    twin_turn ^= 1;
+    slots[t] = v;
+    twin_warp_barriers[t >> 5].wait();
+    return lane + d < 32 ? slots[t + d] : v;  // a source lane past the warp: own value
 }
 """
 
@@ -52,17 +104,42 @@ def twin_source(kernel: codegen.Kernel) -> str:
     """The full C++ translation unit: shim, kernel, driver."""
     decl = ", ".join(f"{p.ctype} {p.name}" for p in kernel.params)
     call = ", ".join(p.name for p in kernel.params)
-    driver = (
-        f'extern "C" void {DRIVER_NAME}({decl}, int twin_grid, int twin_block) {{\n'
-        "    gridDim.x = twin_grid; blockDim.x = twin_block;\n"
-        "    for (int b = 0; b < twin_grid; ++b)\n"
-        "        for (int t = 0; t < twin_block; ++t) {\n"
-        "            blockIdx.x = b; threadIdx.x = t;\n"
-        f"            {kernel.name}({call});\n"
-        "        }\n"
+    head = (f'extern "C" void {DRIVER_NAME}({decl}, int twin_grid, int twin_block) {{\n'
+            "    gridDim = {(unsigned)twin_grid, 1, 1}; blockDim = {(unsigned)twin_block, 1, 1};\n")
+    if not codegen.uses_sync(kernel.source):
+        driver = head + (
+            "    for (int b = 0; b < twin_grid; ++b)\n"
+            "        for (int t = 0; t < twin_block; ++t) {\n"
+            "            blockIdx = {(unsigned)b, 0, 0}; threadIdx = {(unsigned)t, 0, 0};\n"
+            f"            {kernel.name}({call});\n"
+            "        }\n"
+            "}\n"
+        )
+        return SHIM + "\n" + kernel.source + "\n" + driver
+    # The arguments go through statics, so a plain pthread function can run the kernel.
+    statics = "".join(f"static {p.ctype} twin_arg_{p.name};\n" for p in kernel.params)
+    stored = "".join(f"    twin_arg_{p.name} = {p.name};\n" for p in kernel.params)
+    worker = (
+        "static void* twin_worker(void* index) {\n"
+        "    threadIdx = {(unsigned)(unsigned long)index, 0, 0}; twin_turn = 0;\n"
+        "    for (unsigned b = 0; b < gridDim.x; ++b) {\n"
+        "        blockIdx = {b, 0, 0};\n"
+        f"        {kernel.name}({', '.join(f'twin_arg_{p.name}' for p in kernel.params)});\n"
+        "        twin_block_barrier.wait();  // the block is done before the next starts\n"
+        "    }\n"
+        "    return 0;\n"
         "}\n"
     )
-    return SHIM + "\n" + kernel.source + "\n" + driver
+    driver = head + stored + (
+        "    twin_block_barrier.init(twin_block);\n"
+        "    for (int w = 0; w < twin_block / 32; ++w) twin_warp_barriers[w].init(32);\n"
+        "    pthread_t threads[1024];\n"
+        "    for (int t = 0; t < twin_block; ++t)\n"
+        "        pthread_create(&threads[t], 0, twin_worker, (void*)(unsigned long)t);\n"
+        "    for (int t = 0; t < twin_block; ++t) pthread_join(threads[t], 0);\n"
+        "}\n"
+    )
+    return (SHIM + COOPERATIVE_SHIM + "\n" + kernel.source + "\n" + statics + worker + driver)
 
 
 def _dir() -> Path:
@@ -86,7 +163,8 @@ def build(kernel: codegen.Kernel, compiler: str = "c++") -> tuple:
     src.write_text(twin_source(kernel))
     start = time.perf_counter()
     proc = subprocess.run(
-        [compiler, "-std=c++17", "-O2", "-shared", "-fPIC", "-Wall", "-Wno-unused",
+        [compiler, "-std=c++17", "-O2", "-shared", "-fPIC", "-pthread", "-Wall", "-Wno-unused",
+         "-Wno-unknown-pragmas",
          "-o", str(lib), str(src)],
         capture_output=True, text=True,
     )
@@ -107,7 +185,7 @@ def compile_seconds(kernel: codegen.Kernel, compiler: str = "c++") -> float:
     src.write_text(twin_source(kernel))
     start = time.perf_counter()
     proc = subprocess.run(
-        [compiler, "-std=c++17", "-O2", "-shared", "-fPIC", "-w", "-o", str(lib), str(src)],
+        [compiler, "-std=c++17", "-O2", "-shared", "-fPIC", "-pthread", "-w", "-o", str(lib), str(src)],
         capture_output=True, text=True,
     )
     seconds = time.perf_counter() - start
@@ -116,15 +194,26 @@ def compile_seconds(kernel: codegen.Kernel, compiler: str = "c++") -> float:
     return seconds
 
 
+def check_launch(kernel: codegen.Kernel, block: int) -> None:
+    if codegen.uses_sync(kernel.source) and (block % 32 or not 32 <= block <= 1024):
+        raise ValueError("a kernel with warp or block reduction needs a block of 32 to 1024 "
+                         f"threads, a multiple of 32; got {block}")
+
+
 def run(kernel: codegen.Kernel, bound: BoundQuery, cat: Catalog, layout: str | None = None,
-        grid: int = 3, block: int = 5, counters: np.ndarray | None = None) -> np.ndarray:
+        grid: int = 3, block: int | None = None, counters: np.ndarray | None = None) -> np.ndarray:
     """Run a kernel on the CPU and return the raw ``(ngroups, nslots)`` result.
 
-    The default 3 blocks of 5 threads is deliberately odd-sized, to exercise
-    the grid-stride loop and the merging of per-thread totals. For a kernel
+    The default is 3 blocks, of 5 threads for a kernel whose threads work
+    alone (deliberately odd-sized, to exercise the grid-stride loop and the
+    merging of per-thread totals) and of 64 threads (two warps) for one with
+    a warp or block reduction. For a kernel
     that counts unpacks, pass a uint64 array of ``len(kernel.columns)`` as
     ``counters`` to receive the counts (it is zeroed first).
     """
+    if block is None:
+        block = 64 if codegen.uses_sync(kernel.source) else 5
+    check_launch(kernel, block)
     fn, _ = build(kernel)
     raw = init_raw(bound)
     out = raw.view(np.uint64)

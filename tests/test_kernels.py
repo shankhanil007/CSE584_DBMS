@@ -42,12 +42,49 @@ def test_q6_value(cat):
     assert str(rows[0][0]) == "1193053.2253"
 
 
-def test_thread_count_does_not_change_the_answer(cat):
-    bound = sqlfront.bind(queries.TPCH_Q1, cat)
-    kernel = codegen.generate(bound, cat, Options("C", True, True))
+LAUNCHES = {"thread": [(1, 1), (2, 64), (7, 13)], "warp": [(1, 32), (2, 64), (5, 160)],
+            "block": [(1, 32), (3, 96), (2, 256)]}
+MINMAX_SQL = ("select l_shipmode, min(l_shipdate), max(l_extendedprice), sum(l_quantity), count(*) "
+              "from lineitem where l_tax < 0.05 group by l_shipmode")
+
+
+@pytest.mark.parametrize("reduce", codegen.REDUCTIONS)
+@pytest.mark.parametrize("sql", [queries.TPCH_Q1, queries.TPCH_Q6, MINMAX_SQL], ids=["q1", "q6", "minmax"])
+def test_thread_count_does_not_change_the_answer(cat, sql, reduce):
+    # The warp and block reductions run with one OS thread per CUDA thread
+    # and real barriers, so the shuffles and shared memory run as written.
+    bound = sqlfront.bind(sql, cat)
+    kernel = codegen.generate(bound, cat, Options("C", True, True, reduce=reduce))
     expected = numpy_ref.execute(bound, cat)
-    for grid, block in [(1, 1), (2, 64), (7, 13)]:
+    for grid, block in LAUNCHES[reduce]:
         np.testing.assert_array_equal(twin.run(kernel, bound, cat, grid=grid, block=block), expected)
+
+
+def test_reduction_code(cat):
+    bound = sqlfront.bind(queries.TPCH_Q6, cat)
+    src = {r: codegen.generate(bound, cat, Options("C", reduce=r)).source for r in codegen.REDUCTIONS}
+    assert "__shfl_down_sync" not in src["thread"] and "__syncthreads" not in src["thread"]
+    assert "__shfl_down_sync" in src["warp"] and "__syncthreads" not in src["warp"]
+    assert "__shfl_down_sync" in src["block"] and "__syncthreads" in src["block"]
+    assert Options().reduce == "block" and "red:" not in Options().label
+    assert Options(reduce="thread").label == "C+red:thread"
+    with pytest.raises(ValueError):
+        Options(reduce="grid")
+    kernel = codegen.generate(bound, cat, Options("C"))
+    with pytest.raises(ValueError):
+        twin.run(kernel, bound, cat, block=48)  # not a multiple of 32
+
+
+def test_block_reduction_falls_back_to_warp_when_shared_memory_is_short(cat):
+    # 4 groups x 6 slots x 32 warps x 8 bytes fits in 48 KiB; 64 x 6 x 32 x 8 does not.
+    sql = ("select l_linenumber, l_returnflag, l_linestatus, count(*), sum(l_quantity), "
+           "min(l_tax), max(l_tax), sum(l_discount) from lineitem "
+           "group by l_linenumber, l_returnflag, l_linestatus")
+    bound = sqlfront.bind(sql, cat)
+    assert 32 * bound.ngroups * bound.nslots * 8 > codegen.SHARED_LIMIT
+    kernel = codegen.generate(bound, cat, Options("C", local_limit=10_000))
+    assert "__shfl_down_sync" in kernel.source and "__syncthreads" not in kernel.source
+    np.testing.assert_array_equal(twin.run(kernel, bound, cat), numpy_ref.execute(bound, cat))
 
 
 @pytest.mark.parametrize("level", codegen.LEVELS)

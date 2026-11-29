@@ -30,6 +30,21 @@ Planner options (see planner.py for the five rules):
 - count_unpacks: count, per column, the values each thread unpacks, and add
   them to an extra ``cnt`` output. Instrumentation for the unpack counter.
 
+How per-thread totals reach the result (``reduce``), when a thread keeps
+private accumulators (few groups):
+
+- "thread": every thread adds its totals with atomics on the shared result.
+  Every thread that saw a passing row then updates the same few addresses,
+  which the GPU serializes; the first GPU run (SF 1) spent most of its time
+  there, so time followed the pass rate rather than the bits read.
+- "warp":   the 32 threads of a warp first combine their totals with warp
+  shuffles, then one thread per warp updates the result (32x fewer atomics).
+- "block":  warps then combine through shared memory, and one thread per
+  block updates the result (blockDim.x times fewer atomics). The default.
+
+"warp" and "block" need every thread of the block to reach the end of the
+kernel and a block size that is a multiple of 32.
+
 Level B (a switch over pre-built unpackers) is not implemented yet.
 """
 
@@ -47,6 +62,9 @@ from .sqlfront import Arith, BoolConst, BoundQuery, Cmp, Col, Const, Logic, Not
 
 LEVELS = ("P", "A", "C")
 PLANS = ("off",) + planner.ORDERS
+REDUCTIONS = ("thread", "warp", "block")
+WARP_MASK = "0xffffffffu"
+SHARED_LIMIT = 48 * 1024  # bytes of static shared memory a block may declare
 KERNEL_NAME = "packed_query"
 
 # Level A reads a column through its chunk metadata: three int64 per chunk.
@@ -77,6 +95,7 @@ class Options:
     merge_ranges: bool = False
     zone_skip: bool = False
     count_unpacks: bool = False
+    reduce: str = "block"  # "thread", "warp" or "block": see the module docstring
 
     def __post_init__(self):
         if self.level not in LEVELS:
@@ -87,6 +106,8 @@ class Options:
             raise ValueError(f"plan must be one of {PLANS}, got {self.plan!r}")
         if self.plan == "off" and (self.merge_ranges or self.zone_skip):
             raise ValueError("merge_ranges and zone_skip work on planner stages: set plan")
+        if self.reduce not in REDUCTIONS:
+            raise ValueError(f"reduce must be one of {REDUCTIONS}, got {self.reduce!r}")
 
     @property
     def label(self) -> str:
@@ -96,7 +117,8 @@ class Options:
                                        (f"plan:{self.plan}", self.plan != "off"),
                                        ("merge", self.merge_ranges),
                                        ("zone", self.zone_skip),
-                                       ("count", self.count_unpacks)) if on]
+                                       ("count", self.count_unpacks),
+                                       (f"red:{self.reduce}", self.reduce != "block")) if on]
         return "+".join([self.level] + flags)
 
 
@@ -121,6 +143,11 @@ class Kernel:
     plan: "planner.Plan | None" = None
 
     @property
+    def synchronizes(self) -> bool:
+        """True when threads of a block cooperate (warp shuffles, shared memory)."""
+        return uses_sync(self.source)
+
+    @property
     def counted(self) -> bool:
         """True when the kernel writes per-column unpack counts to ``cnt``."""
         return any(p.bind[0] == "counters" for p in self.params)
@@ -135,6 +162,11 @@ class Kernel:
         """
         code = "\n".join(line for line in self.source.splitlines() if not line.lstrip().startswith("//"))
         return hashlib.sha256(code.encode()).hexdigest()[:16]
+
+
+def uses_sync(source: str) -> bool:
+    """True when kernel source makes threads of a block wait for each other."""
+    return "__shfl_down_sync" in source or "__syncthreads" in source
 
 
 def _lit(value: int) -> str:
@@ -405,24 +437,87 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
         "}",
     ]
     if local:
-        # Add this thread's totals to the shared result, once.
-        body.append(f"for (int g = 0; g < {ngroups}; ++g) {{")
-        body.append(f"    const long long* a = acc + g * {nslots};")
-        body.append("    if (a[0] == 0) continue;")
-        body.append(f"    unsigned long long* o = out + g * {nslots};")
-        for s, slot in enumerate(bound.slots):
-            if slot.func in ("count", "sum"):
-                body.append(f"    atomicAdd(o + {s}, (unsigned long long)a[{s}]);")
-            else:
-                fn = "atomicMin" if slot.func == "min" else "atomicMax"
-                body.append(f"    {fn}((long long*)(o + {s}), a[{s}]);")
-        body.append("}")
+        body += _reduction(bound, opt.reduce)
     if opt.count_unpacks:
         body += [f"if (u_{name}) atomicAdd(cnt + {k}, u_{name});" for k, name in enumerate(columns)]
     src += _indent(body, 1)
     src.append("}")
 
     return Kernel(KERNEL_NAME, "\n".join(src) + "\n", params, opt, ngroups, nslots, columns, plan)
+
+
+def _combine(func: str, into: str, other: str) -> str:
+    """C++ that folds ``other`` into the accumulator ``into``."""
+    if func in ("count", "sum"):
+        return f"{into} += {other};"
+    op = "<" if func == "min" else ">"
+    return f"if ({other} {op} {into}) {into} = {other};"
+
+
+def _reduction(bound: BoundQuery, reduce: str) -> list[str]:
+    """Lines that add every thread's private totals (``acc``) to ``out``.
+
+    Slot 0 is always count(*), so a group whose count is 0 has nothing to
+    add. Each thread, warp or block issues one atomic per slot of every
+    group it saw.
+    """
+    ngroups, nslots, slots = bound.ngroups, bound.nslots, bound.slots
+    total = ngroups * nslots
+    if reduce == "block" and 32 * total * 8 > SHARED_LIMIT:
+        reduce = "warp"  # the per-warp totals would not fit in shared memory
+
+    def flush(indent: str) -> list[str]:
+        lines = [f"{indent}for (int g = 0; g < {ngroups}; ++g) {{",
+                 f"{indent}    const long long* a = acc + g * {nslots};",
+                 f"{indent}    if (a[0] == 0) continue;",
+                 f"{indent}    unsigned long long* o = out + g * {nslots};"]
+        for s, slot in enumerate(slots):
+            if slot.func in ("count", "sum"):
+                lines.append(f"{indent}    atomicAdd(o + {s}, (unsigned long long)a[{s}]);")
+            else:
+                fn = "atomicMin" if slot.func == "min" else "atomicMax"
+                lines.append(f"{indent}    {fn}((long long*)(o + {s}), a[{s}]);")
+        lines.append(f"{indent}}}")
+        return lines
+
+    if reduce == "thread":
+        return ["// Add this thread's totals to the shared result, once."] + flush("")
+
+    # Warp: after five shuffle steps, lane 0 holds the warp's totals. Lanes
+    # whose source lane is past the warp get their own value back, which
+    # only ever reaches lanes other than 0.
+    lines = ["// Combine the totals of the warp's 32 threads; lane 0 ends up with them.",
+             "#pragma unroll",
+             "for (int d = 16; d > 0; d >>= 1) {",
+             "    #pragma unroll",
+             f"    for (int g = 0; g < {ngroups}; ++g) {{",
+             f"        long long* a = acc + g * {nslots};"]
+    for s, slot in enumerate(slots):
+        lines.append(f"        {{ const long long e = __shfl_down_sync({WARP_MASK}, a[{s}], d); "
+                     f"{_combine(slot.func, f'a[{s}]', 'e')} }}")
+    lines += ["    }", "}"]
+    if reduce == "warp":
+        return lines + ["if ((threadIdx.x & 31) == 0) {"] + flush("    ") + ["}"]
+
+    # Block: lane 0 of every warp leaves its totals in shared memory, and
+    # thread 0 folds them into its own (warp 0's) and updates the result.
+    lines += [
+        "// Combine the warps of the block through shared memory; thread 0 adds the block's totals.",
+        f"__shared__ long long warp_acc[32 * {total}];  // at most 32 warps per block",
+        "if ((threadIdx.x & 31) == 0) {",
+        f"    for (int k = 0; k < {total}; ++k) warp_acc[(threadIdx.x >> 5) * {total} + k] = acc[k];",
+        "}",
+        "__syncthreads();",
+        "if (threadIdx.x == 0) {",
+        "    for (unsigned int w = 1; w < (blockDim.x >> 5); ++w) {",
+        f"        for (int g = 0; g < {ngroups}; ++g) {{",
+        f"            long long* a = acc + g * {nslots};",
+        f"            const long long* p = warp_acc + w * {total} + g * {nslots};",
+    ]
+    for s, slot in enumerate(slots):
+        lines.append(f"            {_combine(slot.func, f'a[{s}]', f'p[{s}]')}")
+    lines += ["        }", "    }"] + flush("    ") + ["}"]
+    return lines
 
 
 def _bound_text(value: int, em: _Emitter) -> str:

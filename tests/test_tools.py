@@ -2,7 +2,7 @@
 
 import csv
 
-from packedjit import bench, cli, fuzz, result, sqlfront, variants
+from packedjit import bench, cli, codegen, fuzz, result, sqlfront, variants
 
 
 def test_random_queries_match_duckdb(cat):
@@ -61,6 +61,16 @@ def test_planner_suite_on_twin(cat):
     assert by["C+late+plan:rank/uniform"]["stage_order"].startswith("l_discount")
     assert by["P/plain"]["thread_bits_per_row"] == 128.0
     assert {r["pass_rate"] for r in records} == {records[0]["pass_rate"]}
+
+
+def test_reduce_suite_on_twin(cat, capsys):
+    configs = bench.reduce_configs()
+    records = bench.run_matrix(cat, "twin", ["q6"], configs, repeats=1)
+    assert all(r["correct"] for r in records)
+    assert [r["reduce"] for r in records] == [c.options.reduce for c in configs]
+    assert {r["reduce"] for r in records} == set(codegen.REDUCTIONS)
+    assert cli.main(["query", "--data", str(cat.path), "--tpch", "q1", "--check", "--reduce", "warp"]) == 0
+    assert "matches DuckDB" in capsys.readouterr().err
 
 
 def test_cache_suite_on_twin(cat):

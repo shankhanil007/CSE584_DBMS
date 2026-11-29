@@ -1,12 +1,11 @@
 """CuPy runtime: compile with NVRTC, cache, transfer columns, launch, time.
 
-NOT YET RUN ON A GPU. This module was written on a machine without an NVIDIA
-GPU. It is tested against a stand-in for CuPy (tests/fake_cupy.py) that runs
-kernels through the CPU twin, which checks the argument order, buffers,
-counters and result decoding, but not CuPy itself, NVRTC or the GPU. Treat
-it as unverified until ``packedjit fuzz --backend cuda`` passes on a real GPU.
-The kernel source it compiles is the same text the CPU twin tests, and the
-test suite also type-checks that text as CUDA device code with clang.
+Written on a machine without an NVIDIA GPU and tested there against a
+stand-in for CuPy (tests/fake_cupy.py) that runs kernels through the CPU
+twin. First run on a real GPU on 2026-11-29 (RTX 5070 Ti Laptop, CuPy 14.2,
+TPC-H SF 1): Q6, Q1, 50 random queries and every benchmark run matched
+DuckDB. The kernel source it compiles is the same text the CPU twin tests,
+and the test suite also type-checks that text as CUDA device code with clang.
 
 Timing uses CUDA events around the launch, so it covers the kernel only:
 columns are already on the device and the result is not yet copied back.

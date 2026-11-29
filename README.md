@@ -8,11 +8,15 @@ project for CSE 584, Fall 2026. **Start with
 (spec, status, results, next steps). [HANDOFF.md](HANDOFF.md) is the older
 October plan. **What to do now: [NEXT_STEPS.md](NEXT_STEPS.md).**
 
-**Status.** Everything runs and is tested on a laptop without a GPU (273
-tests). On 29 Nov we also ran it on Adi's RTX 5070 Ti at SF 1 and Q6, Q1
-and 50 random queries matched DuckDB (see `results/gpu-sf1-*`). Still left
-on the GPU: the SF 10 run (`scripts/run_gpu.sh 10`), Sirius or cuDF, and
-checking a planned kernel with `cuobjdump -sass`.
+**Status.** Everything runs and is tested on a laptop without a GPU (288
+tests). The first GPU run (RTX 5070 Ti Laptop, TPC-H SF 1, 2026-11-29) matched
+DuckDB everywhere, but its timings were dominated by the final atomics, so the
+generator now combines totals per warp and per block first (`--reduce`).
+Results: `results/gpu-sf1-20261129-165025/`, explained in
+[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) section 9.8. Next: rerun
+`scripts/run_gpu.sh` (see "First run on a GPU").
+CPU baseline (DuckDB) and planner regret results are in `results/duckdb-sf*.csv`
+and `docs/results/regret_*.csv`.
 
 ## Setup
 
@@ -41,6 +45,7 @@ packedjit variants --data data/sf0.1                          # the Q6 variants 
 packedjit fuzz --data data/sf0.1 --count 50                   # random queries against DuckDB
 packedjit bench --data data/sf0.1 --suite planner --variants --out planner.csv   # E1
 packedjit bench --data data/sf0.1 --suite levels --out levels.csv                # specialization matrix
+packedjit bench --data data/sf0.1 --suite reduce --variants --out reduce.csv     # atomics: thread vs warp vs block
 packedjit bench --data data/sf0.1 --suite cache --count 20 --out cache.csv       # E3
 packedjit regret --data data/sf0.1 --variants --zone --out regret.csv             # planner order vs. best order
 packedjit regret --data data/sf0.1_shuffled --stats data/sf0.1_sorted --drift 0.5  # stale statistics
@@ -72,6 +77,7 @@ packedjit regret --data data/sf0.1_skewed --variants --zone                     
 | `--zone` | Skip a whole chunk when its min/max shows no row can pass. Needs `--plan`. | ⑤ |
 | `--const-args` | Pass WHERE constants as kernel arguments, so one compiled kernel serves many constants. | |
 | `--count` | Count the values each column unpacks (instrumentation). | |
+| `--reduce thread\|warp\|block` | How each thread's totals reach the result: an atomic per thread, per warp (after warp shuffles), or per block (after shared memory; default). | |
 
 Level B (a `switch` over pre-built unpackers) is not implemented.
 
@@ -93,12 +99,12 @@ depend on row order.
 | `packedjit/codegen.py` | Generate the kernel source. |
 | `packedjit/twin.py` | Compile that source as C++ with a small CUDA shim and run it on the CPU. |
 | `packedjit/numpy_ref.py` | Independent reference executor. |
-| `packedjit/gpu.py` | CuPy runtime: NVRTC compile, cache, transfer, launch, CUDA-event timing. Tested on an RTX 5070 Ti (CuPy 14.2) at SF 1. |
+| `packedjit/gpu.py` | CuPy runtime: NVRTC compile, cache, transfer, launch, CUDA-event timing. Ran on an RTX 5070 Ti Laptop GPU (SF 1). |
 | `packedjit/result.py` | Turn raw accumulators into rows; compare rows with DuckDB. |
 | `packedjit/engine.py` | Run one query or kernel on a chosen backend. |
 | `packedjit/fuzz.py` | Random-query tester (15 configurations per query, planner included). |
 | `packedjit/variants.py` | Q6 variants: 1 to 5 filters, 1% to 90% pass rate (experiment E1). |
-| `packedjit/bench.py` | Experiment suites (levels, planner, cache) and CSV output. |
+| `packedjit/bench.py` | Experiment suites (levels, planner, reduce, cache) and CSV output. |
 | `packedjit/regret.py` | Planner regret: tries every filter order and compares the planner's order with the best one. Also tests old statistics (`--drift`, `--stats`) and skewed data (`skew`). |
 | `packedjit/queries.py` | TPC-H queries 1 and 6. |
 | `scripts/duckdb_baseline.py` | Times Q6 and Q1 in DuckDB on the CPU for E2 (5 warm-up runs, 25 runs, median). |
@@ -122,8 +128,12 @@ strings are codes into a sorted dictionary.
   decoding, against `tests/fake_cupy.py`.
 - That every generated kernel and `prototype/benchmark_gpu.cu` type-check as
   CUDA (clang's CUDA front end, `tests/test_cuda_syntax.py`).
+- The warp and block reductions: the twin runs them with one OS thread per
+  CUDA thread and real barriers, at several block sizes.
 
-Not verified: CuPy, NVRTC, the GPU itself, and every timing.
+On the GPU so far: correctness and one set of timings at SF 1, with the old
+per-thread atomics. Not yet: timings with the block reduction, SF 10, and
+`prototype/benchmark_gpu.cu`.
 
 ## First run on a GPU
 
@@ -149,4 +159,4 @@ without internet on compute nodes, run `prepare` once on a login node.
 - Sums are 64-bit. A query whose sum or arithmetic could exceed 64 bits on the
   loaded data (bounded from catalog min/max) is refused, not answered wrongly.
   TPC-H Q1 is safe up to about 81 million rows (SF 13).
-- Timings from the `twin` backend come from a sequential CPU loop. They show the harness works and are not results.
+- Timings from the `twin` backend come from a CPU emulation. They show the harness works and are not results.

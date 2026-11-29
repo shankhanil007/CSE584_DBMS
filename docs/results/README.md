@@ -10,3 +10,8 @@ Use these columns: `pass_rate`, `values_per_row`, `thread_bits_per_row`,
 `correct`. They are exact counts of what each kernel reads and do not depend
 on the hardware. **Ignore `compile_ms` and `run_ms_*`**: they are the CPU
 twin's (C++ compiler, sequential loop), not GPU numbers.
+
+`regret_sf1_<data>.csv`: `packedjit regret --variants --zone` at SF 1 on TPC-H,
+sorted, shuffled and skewed data, plus two runs with wrong statistics
+(`stale_zonemaps`: planned with the sorted data's zone maps, `drift50`: min/max
+made 50% wider). Exact read counts, see PROJECT_CONTEXT.md section 9.9.

@@ -23,7 +23,7 @@ def _sql(args) -> str:
 def _options(args) -> codegen.Options:
     return codegen.Options(args.level, args.encoded, args.late, args.const_args,
                            plan=args.plan, merge_ranges=args.merge, zone_skip=args.zone,
-                           count_unpacks=getattr(args, "count", False))
+                           count_unpacks=getattr(args, "count", False), reduce=args.reduce)
 
 
 def _add_query_args(p) -> None:
@@ -40,6 +40,9 @@ def _add_query_args(p) -> None:
                    help="planner filter order (rule 1); 'off' tests the whole WHERE at once")
     p.add_argument("--merge", action="store_true", help="one unsigned test per range (rule 2)")
     p.add_argument("--zone", action="store_true", help="skip chunks by their min/max (rule 5)")
+    p.add_argument("--reduce", choices=codegen.REDUCTIONS, default="block",
+                   help="how thread totals reach the result: an atomic per thread, per warp "
+                        "or per block (default)")
 
 
 def cmd_prepare(args) -> int:
@@ -161,13 +164,14 @@ def cmd_bench(args) -> int:
     if args.suite == "cache":
         records = bench.run_cache(cat, args.backend, args.count, args.seed)
     else:
-        configs = bench.planner_configs() if args.suite == "planner" else bench.default_configs()
+        configs = {"planner": bench.planner_configs, "reduce": bench.reduce_configs,
+                   "levels": bench.default_configs}[args.suite]()
         queries_ = args.queries or (["q6"] if args.suite == "planner" else None)
         records = bench.run_matrix(cat, args.backend, queries_, configs, args.repeats,
                                    with_variants=args.variants, seed=args.seed)
     print(bench.format_table(records))
     if args.backend == "twin":
-        print("note: twin timings come from a sequential CPU loop and are not results")
+        print("note: twin timings come from a CPU emulation and are not results")
     if args.out:
         bench.write_csv(records, args.out)
         print(f"wrote {args.out}")
@@ -280,7 +284,7 @@ def main(argv=None) -> int:
     p.add_argument("--data", required=True)
     p.add_argument("--backend", choices=("twin", "cuda"), default="twin")
     p.add_argument("--suite", choices=bench.SUITES, default="levels",
-                   help="levels (Oct matrix), planner (E1 ablation), cache (E3)")
+                   help="levels (Oct matrix), planner (E1 ablation), reduce (atomics), cache (E3)")
     p.add_argument("--queries", nargs="+", choices=sorted(queries.TPCH))
     p.add_argument("--variants", action="store_true", help="add the Q6 variants (E1)")
     p.add_argument("--count", type=int, default=20, help="queries in the cache stream")
