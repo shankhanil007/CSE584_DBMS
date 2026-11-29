@@ -67,7 +67,11 @@ if command -v nvcc >/dev/null; then
         cd prototype
         python planner_and_packer.py
         python verify_prototype.py
-        nvcc -O3 -arch=native benchmark_gpu.cu -o benchmark_gpu
+        # An nvcc older than the GPU (for example CUDA 12.4 on an RTX 50-series)
+        # cannot build native code for it. Fall back to PTX for compute 9.0,
+        # which the driver compiles for the GPU when the program starts.
+        nvcc -O3 -arch=native benchmark_gpu.cu -o benchmark_gpu \
+            || nvcc -O3 -arch=compute_90 benchmark_gpu.cu -o benchmark_gpu
         ./benchmark_gpu
     ) | tee "$OUT/prototype_benchmark.txt"
 else

@@ -6,7 +6,7 @@ comparisons, late unpacking and block skipping from catalog facts. Course
 project for CSE 584, Fall 2026. **Start with
 [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md)**: the complete, current briefing
 (spec, status, results, next steps). [HANDOFF.md](HANDOFF.md) is the older
-October plan.
+October plan. **What to do now: [NEXT_STEPS.md](NEXT_STEPS.md).**
 
 **Status.** Everything runs and is tested on a laptop without a GPU (260
 tests). The GPU path (`packedjit/gpu.py`) is tested against a CuPy stand-in
