@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "packedjit"
+version = "0.1.0"
+description = "Query compiler that generates fused GPU kernels over bit-packed columns"
+requires-python = ">=3.10"
+dependencies = ["numpy", "duckdb", "sqlglot"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+# Install CuPy on GPU machines only, picking the wheel that matches the CUDA
+# version there (for example cupy-cuda12x).
+
+[project.scripts]
+packedjit = "packedjit.cli:main"
+
+[tool.setuptools]
+packages = ["packedjit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

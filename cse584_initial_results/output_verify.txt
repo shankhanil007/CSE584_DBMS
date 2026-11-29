@@ -1,0 +1,16 @@
+=== A. CORRECTNESS vs DUCKDB TPC-H Q6 ===
+DuckDB Q6 revenue:     123141078.2283
+Our planner revenue:   123141078.2283
+Match: PASS
+
+=== B. BIT-PACK ROUND TRIP (packed .bin -> values) ===
+l_shipdate       | 12-bit packed == plain int32: PASS
+l_discount       |  4-bit packed == plain int32: PASS
+l_quantity       |  6-bit packed == plain int32: PASS
+l_extendedprice  | 24-bit packed == plain int32: PASS
+
+=== C. THREAD-LEVEL vs WARP-LEVEL UNPACK WORK (planner order) ===
+layout           | thread vals/row | warp vals/row | warp bits/row | warps reading price
+sorted by date   |            1.21 |          1.45 |          17.1 |  15.0%
+shuffled         |            1.21 |          3.19 |          31.4 |  45.8%
+(naive eager unpack = 4.00 vals/row, 46 bits/row at both levels)
