@@ -1,8 +1,8 @@
-"""CPU baseline for experiment E2: time TPC-H Q6 and Q1 in DuckDB.
+"""DuckDB CPU baseline for E2: times TPC-H Q6 and Q1.
 
-Same timing method as the GPU runs: 5 warm-up runs, then 25 timed runs,
-report the median. Data is generated with DuckDB's own dbgen, so the rows
-are the same as in `packedjit prepare` (TPC-H order).
+Same as the GPU runs: 5 warm-up runs, then 25 timed runs, and we report the
+median. The data comes from DuckDB's dbgen, so it is the same data that
+packedjit prepare uses.
 
 Usage:
     python scripts/duckdb_baseline.py --sf 1  --out results/duckdb-sf1.csv
@@ -43,7 +43,7 @@ def main():
                     help="DuckDB threads (default: DuckDB's choice, usually all cores)")
     args = ap.parse_args()
 
-    con = duckdb.connect()  # in memory, like the GPU runs keep data resident
+    con = duckdb.connect()  # in memory, same as the GPU keeps data in memory
     if args.threads:
         con.execute(f"SET threads = {args.threads}")
     con.execute("INSTALL tpch; LOAD tpch")

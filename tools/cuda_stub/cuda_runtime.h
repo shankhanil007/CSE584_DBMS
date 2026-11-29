@@ -31,5 +31,7 @@ __device__ unsigned long long atomicAdd(unsigned long long*, unsigned long long)
 __device__ long long atomicMin(long long*, long long);
 __device__ long long atomicMax(long long*, long long);
 __device__ unsigned long long __shfl_down_sync(unsigned, unsigned long long, unsigned, int = 32);
+__device__ long long __shfl_down_sync(unsigned, long long, unsigned, int = 32);
+__device__ void __syncthreads(void);
 __device__ unsigned __ballot_sync(unsigned, int);
 __device__ int __popc(unsigned);

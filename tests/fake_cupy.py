@@ -2,7 +2,7 @@
 
 It lets the GPU runtime's own code (argument order, scalar types, device
 buffers, counters, timing calls, result decoding) run on a machine without a
-GPU. Kernels are compiled and run by the CPU twin, one thread at a time.
+GPU. Kernels are compiled and run by the CPU twin (packedjit/twin.py).
 
 What this does NOT test: CuPy itself, NVRTC, or anything about the GPU. The
 API surface copied here is: RawModule(code, options).compile() and
@@ -58,6 +58,9 @@ def asnumpy(d: ndarray) -> np.ndarray:
     return d._a.copy()
 
 
+MAX_COOPERATIVE_BLOCKS = 2
+
+
 class RawKernel:
     def __init__(self, source: str, name: str):
         m = re.search(rf"void\s+{name}\((.*?)\)\s*\{{", source, re.S)
@@ -85,7 +88,15 @@ class RawKernel:
                     raise TypeError(f"{p.name}: expected a NumPy {np.dtype(want)} scalar, got {a!r}")
                 c_args.append(int(a))
         launches.append({"grid": grid, "block": block, "params": [p.name for p in self.kernel.params]})
-        self.fn(*c_args, int(grid[0]), int(block[0]))
+        nblocks, nthreads = int(grid[0]), int(block[0])
+        twin.check_launch(self.kernel, nthreads)
+        if codegen.uses_sync(self.kernel.source):
+            # The twin runs a cooperative kernel with one OS thread per CUDA
+            # thread, which is slow for hundreds of blocks. The grid-stride
+            # loop makes the answer independent of the number of blocks
+            # (tests/test_kernels.py checks this), so run at most two.
+            nblocks = min(nblocks, MAX_COOPERATIVE_BLOCKS)
+        self.fn(*c_args, nblocks, nthreads)
 
 
 class RawModule:
