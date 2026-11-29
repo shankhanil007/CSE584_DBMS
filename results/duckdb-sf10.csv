@@ -1,0 +1,3 @@
+query,backend,sf,rows,threads,warmup,repeats,run_ms_min,run_ms_median,run_ms_max,duckdb_version,machine
+q6,duckdb-cpu,10.0,59986052,12,5,25,17.8889,18.2958,20.5523,2.0.1,"Darwin arm64, 12 cores"
+q1,duckdb-cpu,10.0,59986052,12,5,25,122.0939,126.756,242.58,2.0.1,"Darwin arm64, 12 cores"
