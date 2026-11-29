@@ -5,3 +5,41 @@ __pycache__/
 data/
 results/
 .DS_Store
+# Environment secret files
+.env
+.env.*
+*.env
+
+# Python virtual environments & caches
+venv/
+.venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# DLLs, shared libraries, and compiled binaries
+*.dll
+*.so
+*.so.*
+*.dylib
+*.exe
+*.out
+*.o
+*.obj
+*.lib
+*.a
+*.pdb
+*.exp
+benchmark_gpu
+
+# Generated data & database files
+*.bin
+*.duckdb
+*.duckdb.wal
+
+# Editor & OS clutter
+.vscode/
+.DS_Store
+Thumbs.db
