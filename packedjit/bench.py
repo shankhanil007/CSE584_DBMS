@@ -1,23 +1,26 @@
 """Experiment harness and CSV output.
 
-Three suites:
+Four suites:
 
 - ``levels``   the October matrix: plain against levels A and C, with the
                encoded-predicate, late-unpack and const-args flags.
 - ``planner``  experiment E1: the planner's five rules switched on one at a
                time, every filter order, plain against packed, and level A
                against level C with every rule on (specialization).
+- ``reduce``   how per-thread totals reach the result: one atomic per
+               thread (the first GPU run), per warp, or per block, with and
+               without the planner. Run with ``--variants`` to cover pass
+               rates from 1% to 90%.
 - ``cache``    experiment E3: a stream of Q6 queries with different
                constants, run with no kernel cache, with a cache keyed by
                kernel source, and with the cache plus constants passed as
                kernel arguments.
 
-Every record of the first two suites also carries the exact unpack counts
+Every record of the matrix suites (levels, planner, reduce) carries the exact unpack counts
 from planner.simulate (values and bits read per row, per thread and per
 warp). These do not depend on the hardware, so they are results even on the
 ``twin`` backend. Timings are results only on the ``cuda`` backend: on the
-twin, compile time is the C++ compiler's and run time is a sequential CPU
-loop.
+twin, compile time is the C++ compiler's and run time is a CPU emulation.
 """
 
 from __future__ import annotations
@@ -32,10 +35,10 @@ from . import codegen, data, engine, planner, queries, result, sqlfront, twin, v
 from .catalog import Catalog
 from .codegen import Options
 
-SUITES = ("levels", "planner", "cache")
+SUITES = ("levels", "planner", "reduce", "cache")
 
 FIELDS = ["query", "backend", "data_order", "config", "level", "layout", "encoded_predicates",
-          "late_unpack", "const_args", "plan", "merge_ranges", "zone_skip", "stage_order",
+          "late_unpack", "const_args", "plan", "merge_ranges", "zone_skip", "reduce", "stage_order",
           "rows", "pass_rate", "values_per_row", "thread_bits_per_row", "warp_bits_per_row",
           "chunks_skipped_pct", "codegen_ms", "compile_ms", "run_ms_min", "run_ms_median",
           "repeats", "data_bytes", "signature", "correct"]
@@ -90,6 +93,14 @@ def planner_configs() -> list[Config]:
         Config(Options("C", True, **every)),  # + rule 5: all five
         Config(Options("A", **every), "uniform"),  # all rules, encoding read at run time
     ]
+
+
+def reduce_configs() -> list[Config]:
+    """The three reductions, on the naive packed kernel and with every planner rule."""
+    every = dict(late_unpack=True, plan="warp", merge_ranges=True, zone_skip=True)
+    return [Config(Options("P", reduce=r)) for r in codegen.REDUCTIONS] + \
+        [Config(Options("C", reduce=r)) for r in codegen.REDUCTIONS] + \
+        [Config(Options("C", True, reduce=r, **every)) for r in codegen.REDUCTIONS]
 
 
 def _measure(backend: str, kernel, bound, cat, layout, repeats: int):
@@ -155,6 +166,7 @@ def run_matrix(cat: Catalog, backend: str = "twin", query_names=None, configs=No
                     "plan": opt.plan,
                     "merge_ranges": int(opt.merge_ranges),
                     "zone_skip": int(opt.zone_skip),
+                    "reduce": opt.reduce,
                     "stage_order": stage_order,
                     "rows": cat.n,
                     "pass_rate": round(work.passed / cat.n, 6) if cat.n else 0.0,
@@ -273,12 +285,12 @@ def write_csv(records: list[dict], path) -> None:
 def format_table(records: list[dict]) -> str:
     if records and "mode" in records[0]:
         return format_cache_table(records)
-    header = (f"{'query':<16}{'config':<40}{'vals/row':>9}{'bits/thr':>9}{'bits/warp':>10}"
+    header = (f"{'query':<16}{'config':<52}{'vals/row':>9}{'bits/thr':>9}{'bits/warp':>10}"
               f"{'compile ms':>11}{'run ms':>10}{'MiB':>8}  ok")
     lines = [header, "-" * len(header)]
     for r in records:
         lines.append(
-            f"{r['query']:<16}{r['config']:<40}{r['values_per_row']:>9.2f}{r['thread_bits_per_row']:>9.2f}"
+            f"{r['query']:<16}{r['config']:<52}{r['values_per_row']:>9.2f}{r['thread_bits_per_row']:>9.2f}"
             f"{r['warp_bits_per_row']:>10.2f}{r['compile_ms']:>11.1f}{r['run_ms_median']:>10.3f}"
             f"{r['data_bytes'] / 2**20:>8.2f}  {'yes' if r['correct'] else 'NO'}"
         )
