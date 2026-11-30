@@ -1,0 +1,33 @@
+== Sirius check, 2026-11-30 18:03:00
+python 3.14.4, DuckDB 2.0.1, Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.43, libc glibc 2.43
+nvidia-smi:
+  name, driver_version, memory.total [MiB], memory.used [MiB]
+  NVIDIA GeForce RTX 5070 Ti Laptop GPU, 617.42, 12227 MiB, 258 MiB
+ldconfig:
+  libnvidia-ml.so.1 (libc6,x86-64) => /usr/lib/wsl/lib/libnvidia-ml.so.1
+  libnvidia-ml.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1
+  libcuda.so.1 (libc6,x86-64) => /usr/lib/wsl/lib/libcuda.so.1
+  libcuda.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libcuda.so.1
+free:
+                 total        used        free      shared  buff/cache   available
+  Mem:           15703         737       14831           2         348       14966
+  Swap:           4096          80        4015
+kernel.io_uring_disabled: 0
+free disk: 898 GiB
+extensions before:
+  v2.0.0/linux_amd64/tpch.duckdb_extension 29427998 bytes
+  v2.0.1/linux_amd64/httpfs.duckdb_extension 26161078 bytes
+  v2.0.1/linux_amd64/sirius.duckdb_extension 50406598 bytes
+  v2.0.1/linux_amd64/sirius_cuda13.duckdb_extension 1184565374 bytes
+  v2.0.1/linux_amd64/tpch.duckdb_extension 28805454 bytes
+== output
+DuckDB 2.0.1, http_timeout 60 s
+Sirius unavailable after 1 s: 'load sirius' failed (DuckDB 2.0.1): Invalid Input Error: Initialization function "sirius_duckdb_cpp_init" from file "~/.duckdb/extensions/v2.0.1/linux_amd64/sirius.duckdb_extension" threw an exception: "Sirius selected sirius_cuda13 for CUDA driver version 13.4, but loading it failed. Initialization function "sirius_cuda13_duckdb_cpp_init" from file "~/.duckdb/extensions/v2.0.1/linux_amd64/sirius_cuda13.duckdb_extension" threw an exception: "results/sirius-check-20261130-180300/sirius.yaml: memory.host: default initial pool sizing requires host RAM capacity for NUMA node -1; set initial_number_pools explicitly""
+== outcome
+the check failed (exit code 1) after 1 s
+extensions after:
+  v2.0.0/linux_amd64/tpch.duckdb_extension 29427998 bytes
+  v2.0.1/linux_amd64/httpfs.duckdb_extension 26161078 bytes
+  v2.0.1/linux_amd64/sirius.duckdb_extension 50406598 bytes
+  v2.0.1/linux_amd64/sirius_cuda13.duckdb_extension 1184565374 bytes
+  v2.0.1/linux_amd64/tpch.duckdb_extension 28805454 bytes

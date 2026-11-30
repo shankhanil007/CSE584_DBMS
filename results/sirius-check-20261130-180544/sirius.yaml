@@ -1,0 +1,6 @@
+sirius:
+  memory:
+    gpu:
+      usage_limit_fraction: 0.8
+    host:
+      capacity_bytes: 4Gi
