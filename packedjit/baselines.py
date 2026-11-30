@@ -3,6 +3,8 @@
 - ``duckdb``    DuckDB on the CPU, on a copy of its own ``lineitem`` table in
                 the catalog's row order (TPC-H, sorted or shuffled), all CPU
                 threads. The SQL text is exactly what our kernels answer.
+                Timed twice: ``duckdb-file``, a checkpointed database file
+                (compressed), and ``duckdb``, an in-memory copy (uncompressed).
 - ``sirius``    Sirius (CIDR 2026), the GPU baseline in the deck: a DuckDB
                 extension (``INSTALL sirius; LOAD sirius``, DuckDB >= 2.0.1,
                 Linux only) that runs DuckDB queries on the GPU through
@@ -11,7 +13,9 @@
                 switched off (``enable_duckdb_fallback = false``) so a query
                 Sirius cannot run on the GPU fails instead of being timed on
                 the CPU. ``sirius-cpu`` is the same process with
-                ``gpu_execution = false``.
+                ``gpu_execution = false``; Sirius disables some of DuckDB's
+                optimizers when it loads, so ``duckdb-file`` is the plain
+                DuckDB number, not this one.
 - ``cudf``      RAPIDS cuDF on the GPU, on the plain integer columns our
                 level P kernel reads, as DataFrame operations.
 - ``endtoend``  our own engine timed like the systems above: SQL text in,
@@ -22,7 +26,11 @@
 Timing: 5 warm-up runs, then ``repeats`` timed runs (wall clock around the
 query and the fetch of its small result), as in the proposal.
 Sirius facts are from its README and docs (github.com/sirius-db/sirius,
-read 2026-11-29); nothing here has been run against Sirius yet.
+read 2026-11-29 and 30) and duckdb.org/docs/2.0/core_extensions/sirius. In the
+first attempt (2026-11-30) Sirius's GPU backend did not install, so no query has
+run on Sirius yet.
+
+``python -m packedjit.baselines`` installs and loads Sirius and prints its status.
 """
 
 from __future__ import annotations
@@ -53,7 +61,17 @@ FIELDS = ["query", "system", "data_order", "detail", "rows", "run_ms_min", "run_
 # much for a 12 GB laptop GPU under WSL. Keys from docs/super-sirius/configuration.md.
 SIRIUS_GPU_FRACTION = float(os.environ.get("PACKEDJIT_SIRIUS_GPU_FRACTION", "0.8"))
 SIRIUS_HOST_BYTES = os.environ.get("PACKEDJIT_SIRIUS_HOST_BYTES", "4Gi")
-SIRIUS_SETUP = ["install sirius", "load sirius"]  # tests replace this to run without Sirius
+# ``LOAD sirius`` downloads the GPU backend (sirius_cuda13: 727 MB) on first use,
+# and DuckDB's default HTTP timeout is 30 s; its Sirius page advises 900 s. The
+# setting is per session, and the loader installs through the database instance,
+# so it is set for both.
+SIRIUS_HTTP_TIMEOUT = int(os.environ.get("PACKEDJIT_SIRIUS_HTTP_TIMEOUT", "900"))
+SIRIUS_SETUP = ["install httpfs", "load httpfs",  # tests replace this to run without Sirius
+                f"set global http_timeout = {SIRIUS_HTTP_TIMEOUT}",
+                f"set session http_timeout = {SIRIUS_HTTP_TIMEOUT}",
+                "install sirius", "load sirius"]
+SIRIUS_STATUS = ("driver_found", "cuda_driver_version", "backend", "backend_loaded", "gpu_execution",
+                 "fallback_reason")
 PIN_FAILS_FOR_TESTS: list[str] = []  # tests put a failing statement here to exercise a failed pin
 
 _OPS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "<": operator.lt, "<=": operator.le,
@@ -76,6 +94,10 @@ def _record(name, system, cat, detail, runs, data_bytes, correct, order=None) ->
             "rows": cat.n, "run_ms_min": round(min(runs) * 1e3, 4) if runs else "",
             "run_ms_median": round(statistics.median(runs) * 1e3, 4) if runs else "", "repeats": len(runs),
             "data_bytes": data_bytes, "correct": int(correct)}
+
+
+def _one_line(err) -> str:
+    return " ".join(str(err).split())[:300]
 
 
 def ordered_copy_sql(cat: Catalog) -> str:
@@ -126,27 +148,64 @@ def _check(cat, sql, rows, reference) -> bool:
 # -- DuckDB ----------------------------------------------------------------------
 
 
+def storage_summary(con) -> str:
+    """How DuckDB stores lineitem, e.g. "BitPacking 98%" (share of column segments)."""
+    rows = con.execute("select compression, count(*) c from pragma_storage_info('lineitem') "
+                       "where segment_type <> 'VALIDITY' group by 1 order by c desc, 1").fetchall()
+    total = sum(c for _, c in rows) or 1
+    return ", ".join(f"{name} {100 * c / total:.0f}%" for name, c in rows[:3])
+
+
 def run_duckdb(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
-               threads: int | None = None) -> list[dict]:
-    """Time each query in DuckDB, on an in-memory copy in the catalog's row order."""
-    con = duckdb.connect()
+               threads: int | None = None, workdir: str | Path | None = None,
+               storages=("file", "memory")) -> list[dict]:
+    """Time each query in DuckDB, on a copy in the catalog's row order.
+
+    ``file`` (system ``duckdb-file``) is a checkpointed database file, which
+    DuckDB compresses (bit-packing for these columns); the 5 warm-ups bring
+    it into memory. It is the baseline to lead with. ``memory`` (system
+    ``duckdb``) is an in-memory table, which DuckDB leaves uncompressed
+    unless it is checkpointed; it is what the runs before 2026-11-30 timed,
+    and was about 1.9x slower on the GPU laptop. ``detail`` records the
+    storage DuckDB actually used. ``workdir`` is where the file is written
+    (default: a temp dir); it is deleted afterwards.
+    """
+    own = workdir is None
+    workdir = Path(tempfile.mkdtemp(prefix="packedjit-duckdb-") if own else workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    db = workdir / f"duckdb_{cat.order.replace(':', '_')}.duckdb"
+    files = (db, Path(str(db) + ".wal"))
+    records = []
     try:
-        _copy_lineitem(con, cat)
-        if threads:
-            con.execute(f"set threads = {int(threads)}")
-        nthreads = con.execute("select current_setting('threads')").fetchone()[0]
-        size = con.execute("select memory_usage from pragma_database_size()").fetchone()[0]
-        detail = f"DuckDB {duckdb.__version__}, {nthreads} threads, {size} in memory"
-        reference = data.connect_source(cat)
-        try:
-            records = []
-            for name, sql in queries:
-                rows, runs = _time(lambda: con.execute(sql).fetchall(), repeats)
-                records.append(_record(name, "duckdb", cat, detail, runs, "", _check(cat, sql, rows, reference)))
-        finally:
-            reference.close()
+        for storage in storages:
+            for f in files:
+                f.unlink(missing_ok=True)
+            con = duckdb.connect(str(db)) if storage == "file" else duckdb.connect()
+            try:
+                _copy_lineitem(con, cat)
+                if storage == "file":
+                    con.execute("checkpoint")
+                if threads:
+                    con.execute(f"set threads = {int(threads)}")
+                nthreads = con.execute("select current_setting('threads')").fetchone()[0]
+                system = "duckdb-file" if storage == "file" else "duckdb"
+                detail = (f"DuckDB {duckdb.__version__}, {nthreads} threads, "
+                          f"{'checkpointed file' if storage == 'file' else 'in memory'}, {storage_summary(con)}")
+                reference = data.connect_source(cat)
+                try:
+                    for name, sql in queries:
+                        rows, runs = _time(lambda: con.execute(sql).fetchall(), repeats)
+                        records.append(_record(name, system, cat, detail, runs, "",
+                                               _check(cat, sql, rows, reference)))
+                finally:
+                    reference.close()
+            finally:
+                con.close()
     finally:
-        con.close()
+        for f in files:
+            f.unlink(missing_ok=True)
+        if own:
+            shutil.rmtree(workdir, ignore_errors=True)
     return records
 
 
@@ -177,6 +236,51 @@ class SiriusUnavailable(RuntimeError):
     pass
 
 
+def load_sirius(con) -> dict:
+    """Install and load Sirius; return ``sirius_status()``.
+
+    Raises SiriusUnavailable unless the GPU backend is loaded: ``LOAD sirius``
+    itself also succeeds when the backend cannot be installed or loaded, and
+    every query then runs on DuckDB's CPU engine (DuckDB's Sirius page).
+    """
+    for stmt in SIRIUS_SETUP:
+        try:
+            con.execute(stmt)
+        except duckdb.Error as err:
+            raise SiriusUnavailable(f"{stmt!r} failed (DuckDB {duckdb.__version__}): {err}") from err
+    if not SIRIUS_SETUP:
+        return {}
+    try:
+        row = con.execute(f"select {', '.join(SIRIUS_STATUS)} from sirius_status()").fetchone()
+    except duckdb.Error as err:
+        raise SiriusUnavailable(f"sirius_status() failed (DuckDB {duckdb.__version__}): {err}") from err
+    status = dict(zip(SIRIUS_STATUS, row))
+    if not status["backend_loaded"]:
+        raise SiriusUnavailable(f"LOAD sirius worked but its GPU backend is not loaded: {status}")
+    return status
+
+
+def check_sirius(workdir: str | Path) -> int:
+    """Install and load Sirius under our memory caps and print the outcome; 0 if it can use the GPU."""
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("SIRIUS_CONFIG_FILE", str(sirius_config(workdir / "sirius.yaml")))
+    print(f"DuckDB {duckdb.__version__}, http_timeout {SIRIUS_HTTP_TIMEOUT} s", flush=True)
+    start = time.perf_counter()
+    con = duckdb.connect()
+    try:
+        status = load_sirius(con)
+    except SiriusUnavailable as err:
+        print(f"Sirius unavailable after {time.perf_counter() - start:.0f} s: {err}", flush=True)
+        return 1
+    finally:
+        con.close()
+    for key, value in status.items():
+        print(f"{key}: {value}")
+    print(f"Sirius GPU backend loaded in {time.perf_counter() - start:.0f} s", flush=True)
+    return 0
+
+
 def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
                workdir: str | Path | None = None, compressions=(True, False),
                cpu_too: bool = True) -> list[dict]:
@@ -189,7 +293,7 @@ def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
     queries read are copied and pinned (8 for Q1, Q6 and the variants, out
     of 16): the whole table would not fit on a 12 GB GPU uncompressed, and
     it keeps the GPU-memory comparison with our kernels like for like.
-    Raises SiriusUnavailable if the extension does not load.
+    Raises SiriusUnavailable unless the extension and its GPU backend load.
     """
     own = workdir is None
     workdir = Path(tempfile.mkdtemp(prefix="packedjit-sirius-") if own else workdir)
@@ -200,11 +304,7 @@ def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
         db.unlink()
     con = duckdb.connect(str(db))
     try:
-        for stmt in SIRIUS_SETUP:
-            try:
-                con.execute(stmt)
-            except duckdb.Error as err:
-                raise SiriusUnavailable(f"{stmt!r} failed (DuckDB {duckdb.__version__}): {err}") from err
+        load_sirius(con)
         _copy_lineitem(con, cat, query_columns(cat, queries))
         con.execute("checkpoint")
         reference = data.connect_source(cat)
@@ -222,7 +322,7 @@ def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
                     for stmt in PIN_FAILS_FOR_TESTS:
                         con.execute(stmt)
                 except duckdb.Error as err:  # for example out of GPU memory without compression
-                    records += [_record(name, system, cat, f"pin_table failed: {str(err)[:120]}", [], "", False)
+                    records += [_record(name, system, cat, f"pin_table failed: {_one_line(err)}", [], "", False)
                                 for name, _ in queries]
                     continue
                 after = gpu_memory_used_mib()
@@ -232,7 +332,7 @@ def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
                     try:
                         rows, runs = _time(lambda: con.execute(sql).fetchall(), repeats)
                     except duckdb.Error as err:  # not supported on the GPU (fallback is off)
-                        records.append(_record(name, system, cat, f"failed on GPU: {str(err)[:120]}", [], pinned,
+                        records.append(_record(name, system, cat, f"failed on GPU: {_one_line(err)}", [], pinned,
                                                False))
                         continue
                     records.append(_record(name, system, cat, detail, runs, pinned,
@@ -247,7 +347,7 @@ def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
                     try:
                         rows, runs = _time(lambda: con.execute(sql).fetchall(), repeats)
                     except duckdb.Error as err:
-                        records.append(_record(name, "sirius-cpu", cat, f"failed: {str(err)[:120]}", [], "",
+                        records.append(_record(name, "sirius-cpu", cat, f"failed: {_one_line(err)}", [], "",
                                                False))
                         continue
                     records.append(_record(name, "sirius-cpu", cat, detail, runs, "",
@@ -423,3 +523,9 @@ def format_table(records: list[dict]) -> str:
         lines.append(f"{r['query']:<16}{r['system']:<12}{r['detail'][:51]:<52}{ms}{mib}"
                      f"  {'yes' if r['correct'] else 'NO'}")
     return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    import sys
+
+    raise SystemExit(check_sirius(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="packedjit-sirius-")))

@@ -62,7 +62,6 @@ compiler moves loads across branches, which only a GPU profile can show).
 
 from __future__ import annotations
 
-import itertools
 from dataclasses import dataclass
 
 import numpy as np
@@ -75,6 +74,7 @@ ORDERS = ("sql", "selectivity", "rank", "warp")
 SPLITS = ("each", "warp")
 SPLIT_KEEP = 0.5  # split only if at most this share of the group's warps reaches the next stage
 WARP = 32
+SAMPLE_CHUNKS = 4096  # the warp model is evaluated on at most this many chunks (4 Mi rows)
 MAX_PERMUTE = 7  # exhaustive search over stage orders up to 7! = 5040
 
 
@@ -172,7 +172,10 @@ def estimate_selectivity(lo: int | None, hi: int | None, vmin: int, vmax: int) -
 def chunk_selectivity(stage: Stage, cat: Catalog) -> np.ndarray:
     """Estimated pass fraction of a stage in every chunk, from the zone map."""
     zone = cat.zone(stage.col)
-    zmin, zmax = zone[:, 0], zone[:, 1]
+    return _pass_fraction(stage, zone[:, 0], zone[:, 1])
+
+
+def _pass_fraction(stage: Stage, zmin: np.ndarray, zmax: np.ndarray) -> np.ndarray:
     low = zmin if stage.lo is None else np.maximum(stage.lo, zmin)
     high = zmax if stage.hi is None else np.minimum(stage.hi, zmax)
     sel = (high - low + 1) / (zmax - zmin + 1)
@@ -271,8 +274,146 @@ def _chunk_weights(cat: Catalog) -> np.ndarray:
     return w
 
 
+class WarpModel:
+    """The warp model's numbers for one set of stages, shared by every order of them.
+
+    ``warp_reach`` and ``warp_cost`` state the model; this computes the same
+    values faster. The share of warps alive when a stage runs depends only on
+    *which* stages ran before it, not on their order, so one number per subset
+    of stages (``alive_rows``) gives the reach and the cost of every order:
+    at most 2^k passes over the chunks instead of about 2k per order (k!
+    orders). Searching the orders is then scalar arithmetic. Chunks that block
+    skipping drops are removed first (exactly), and a column with the same
+    min/max in every chunk counts as one number. With more than
+    ``sample_chunks`` chunks left, the model is evaluated on that many, evenly
+    spaced (so in proportion to how the data is laid out); with fewer it is exact.
+    """
+
+    def __init__(self, stages, cat: Catalog, zone_skip: bool = False, sample_chunks: int | None = None):
+        sample_chunks = sample_chunks or SAMPLE_CHUNKS
+        self.stages = list(stages)
+        self.bit = {s.col: 1 << i for i, s in enumerate(self.stages)}
+        n, rows = cat.nchunks, 1 << cat.chunk_shift
+        bounds = [cat.zone_bounds(s.col) for s in self.stages]
+        self.zone_ok = {}  # per stage, can every chunk pass its zone check?
+        live = None  # chunks that block skipping keeps (None: all of them)
+        for s, (zmin, zmax) in zip(self.stages, bounds):
+            ok = np.ones(zmin.shape, dtype=bool)
+            if s.lo is not None:
+                ok &= zmax >= s.lo
+            if s.hi is not None:
+                ok &= zmin <= s.hi
+            self.zone_ok[s.col] = bool(ok.all())
+            if zone_skip and (s.empty or not self.zone_ok[s.col]):
+                ok = np.broadcast_to(ok & (not s.empty), (n,))
+                live = ok.copy() if live is None else live & ok
+        chunks = None if live is None else np.flatnonzero(live)
+        count = n if chunks is None else chunks.size
+        last = cat.n - rows * (n - 1) if cat.n else 1
+        self.total = float(rows * (n - 1) + last)
+        self.live = float(rows * count)
+        if live is None or live[-1]:
+            self.live -= rows - last
+        weights = np.full(count, float(rows))
+        if count and (live is None or live[-1]):
+            weights[-1] = last
+        if count > sample_chunks:
+            pick = (np.arange(sample_chunks) * count + count // 2) // sample_chunks
+            chunks = pick if chunks is None else chunks[pick]
+            weights = np.full(sample_chunks, self.live / sample_chunks)
+        self.weights = weights
+        self.sels = []
+        for s, (zmin, zmax) in zip(self.stages, bounds):
+            if zmin.size == 1:
+                self.sels.append(float(_pass_fraction(s, zmin, zmax)[0]))
+            else:
+                self.sels.append(_pass_fraction(s, zmin, zmax) if chunks is None
+                                 else _pass_fraction(s, zmin[chunks], zmax[chunks]))
+        self._alive: dict[int, object] = {0: 1.0}  # per chunk, the share of rows that pass these stages
+        self._rows: dict[int, float] = {}
+
+    def _share(self, mask: int):
+        if mask not in self._alive:
+            low = mask & -mask
+            self._alive[mask] = self._share(mask ^ low) * self.sels[low.bit_length() - 1]
+        return self._alive[mask]
+
+    def alive_rows(self, mask: int) -> float:
+        """Rows in warps with a row alive after the stages in ``mask`` (a bit set)."""
+        if mask not in self._rows:
+            p = self._share(mask)
+            self._rows[mask] = (float(warp_prob(p) * self.live) if isinstance(p, float)
+                                else float(np.dot(_warp_prob_fast(p), self.weights)))
+        return self._rows[mask]
+
+    def reach(self, order) -> list[float]:
+        """Same as ``warp_reach``."""
+        if self.live <= 0:
+            return [0.0] * len(order)
+        out, mask = [], 0
+        for s in order:
+            out.append(self.alive_rows(mask) / self.live)
+            mask |= self.bit[s.col]
+        return out
+
+    def cost(self, order, groups) -> float:
+        """Same as ``warp_cost``."""
+        bits, mask, rows = 0.0, 0, 0.0
+        for k, s in enumerate(order):
+            if k == 0 or groups[k] != groups[k - 1]:
+                rows = self.alive_rows(mask)
+            bits += s.bits * rows
+            mask |= self.bit[s.col]
+        return bits / self.total
+
+    def best_order(self, start, split: str) -> list[Stage]:
+        """The cheapest order; of equally cheap ones the one with fewer tests.
+
+        Walks the orders of ``start`` in ``itertools.permutations`` order,
+        stage by stage, and drops a prefix once its cost alone exceeds the
+        best complete order (later stages only add cost).
+        """
+        groups = group_stages(self.reach(start), split)
+        best, best_cost, best_tests = list(start), self.cost(start, groups), groups[-1] + 1
+        n, live = len(start), self.live or 1.0
+        path: list[Stage] = []
+
+        def walk(mask: int, bits: float, rows: float, reach0: float, tests: int):
+            nonlocal best, best_cost, best_tests
+            if len(path) == n:
+                cost = bits / self.total
+                if cost < best_cost - 1e-12 or (abs(cost - best_cost) <= 1e-12 and tests < best_tests):
+                    best, best_cost, best_tests = list(path), cost, tests
+                return
+            here = self.alive_rows(mask)
+            reach = here / live
+            # The rule of group_stages, one stage at a time.
+            if not path or split == "each" or (reach0 > 0.0 and reach <= SPLIT_KEEP * reach0):
+                rows, reach0, tests = here, reach, tests + 1
+            for s in start:
+                if mask & self.bit[s.col]:
+                    continue
+                total = bits + s.bits * rows
+                if total / self.total > best_cost + 1e-12:
+                    continue
+                path.append(s)
+                walk(mask | self.bit[s.col], total, rows, reach0, tests)
+                path.pop()
+
+        walk(0, 0.0, 0.0, 0.0, 0)
+        return best
+
+
+def _warp_prob_fast(p: np.ndarray) -> np.ndarray:
+    """``warp_prob`` by five squarings (2^5 = 32 rows); ``**`` is about 5x slower."""
+    q = 1.0 - p
+    for _ in range(5):
+        np.multiply(q, q, out=q)
+    return np.subtract(1.0, q, out=q)
+
+
 def order_stages(stages: list[Stage], order: str, cat: Catalog, zone_skip: bool = False,
-                 split: str = "each") -> list[Stage]:
+                 split: str = "each", model: WarpModel | None = None) -> list[Stage]:
     """Put stages in the order the chosen rule prefers. Ties keep query order.
 
     The ``warp`` order minimises the warp model's bits. With ``split="warp"``
@@ -287,20 +428,9 @@ def order_stages(stages: list[Stage], order: str, cat: Catalog, zone_skip: bool 
     if order == "rank" or len(stages) < 2:
         return by_rank
     if order == "warp":
-        sels = {s.col: chunk_selectivity(s, cat) for s in stages}
-        weights = _chunk_weights(cat)
-
-        def key(perm):
-            groups = group_stages(warp_reach(perm, sels, weights, zone_skip), split)
-            return warp_cost(perm, sels, weights, zone_skip, groups), groups[-1] + 1
-
-        best, (best_cost, best_tests) = by_rank, key(by_rank)
-        if len(stages) <= MAX_PERMUTE:
-            for perm in itertools.permutations(by_rank):
-                cost, tests = key(perm)
-                if cost < best_cost - 1e-12 or (abs(cost - best_cost) <= 1e-12 and tests < best_tests):
-                    best, best_cost, best_tests = list(perm), cost, tests
-        return best
+        if len(stages) > MAX_PERMUTE:
+            return by_rank
+        return (model or WarpModel(stages, cat, zone_skip)).best_order(by_rank, split)
     raise ValueError(f"order must be one of {ORDERS}, got {order!r}")
 
 
@@ -348,18 +478,17 @@ def make_plan(bound: BoundQuery, cat: Catalog, order: str = "warp", level: str =
         # the same shape for any constants, and the test itself rejects every row.
         stages.append(Stage(name, lo, hi, sel, read_bits(cat, name, level, layout)))
 
-    stages = order_stages(stages, order, cat, zone_skip, split)
+    model = WarpModel(stages, cat, zone_skip)
+    stages = order_stages(stages, order, cat, zone_skip, split, model)
     res = None if not residual else residual[0] if len(residual) == 1 else Logic("and", tuple(residual))
-    sels = {s.col: chunk_selectivity(s, cat) for s in stages}
     # Without clipping the kernel must work for any constants, so it checks
     # every stage's zone map; otherwise only those that rule out a chunk.
-    zone_cols = tuple(s.col for s in stages if not clip or not _zone_ok(s, cat).all())
-    weights = _chunk_weights(cat)
-    reach = warp_reach(stages, sels, weights, zone_skip)
+    zone_cols = tuple(s.col for s in stages
+                      if not clip or not model.zone_ok[s.col])
+    reach = model.reach(stages)
     groups = group_stages(reach, split)
     return Plan(order, tuple(stages), res, never, tuple(always_true),
-                thread_cost(stages), warp_cost(stages, sels, weights, zone_skip, groups),
-                zone_cols, groups, tuple(reach))
+                thread_cost(stages), model.cost(stages, groups), zone_cols, groups, tuple(reach))
 
 
 # -- what a kernel reads ---------------------------------------------------------

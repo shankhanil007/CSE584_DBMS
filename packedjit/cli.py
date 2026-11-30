@@ -180,13 +180,13 @@ def cmd_bench(args) -> int:
     elif args.suite in baselines.SYSTEMS:
         queries_ = bench.query_set(cat, args.queries, args.variants, args.seed)
         if args.suite == "duckdb":
-            records = baselines.run_duckdb(cat, queries_, args.repeats)
+            records = baselines.run_duckdb(cat, queries_, args.repeats, workdir=args.workdir)
         elif args.suite == "sirius":
             try:
                 records = baselines.run_sirius(cat, queries_, args.repeats, args.workdir)
             except baselines.SiriusUnavailable as err:
-                print(f"Sirius is not available: {err}\nSkipped (see NEXT_STEPS.md).")
-                return 0
+                print(f"Sirius is not available: {err}\nNothing timed (see NEXT_STEPS.md).")
+                return 1
         elif args.suite == "endtoend":
             records = baselines.run_endtoend(cat, queries_, bench.PLANNER_CHOICE, args.backend, args.repeats)
         else:
@@ -282,7 +282,8 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--repeats", type=int, default=5)
     p.add_argument("--out", help="CSV file to write")
-    p.add_argument("--workdir", help="sirius: where to write its DuckDB file and config (default: a temp dir)")
+    p.add_argument("--workdir", help="duckdb, sirius: where to write their DuckDB file and Sirius's config "
+                                       "(deleted afterwards; default: a temp dir)")
     p.set_defaults(func=cmd_bench)
 
     p = sub.add_parser("report", help="analyse a results folder written by scripts/run_gpu.sh")

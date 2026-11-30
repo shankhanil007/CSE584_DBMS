@@ -8,13 +8,17 @@ project for CSE 584, Fall 2026. **Start with
 (spec, status, results, next steps). [HANDOFF.md](HANDOFF.md) is the older
 October plan. **What to do now: [NEXT_STEPS.md](NEXT_STEPS.md).**
 
-**Status.** Everything runs and is tested on a laptop without a GPU (319
+**Status.** Everything runs and is tested on a laptop without a GPU (329
 tests). Three GPU runs (RTX 5070 Ti Laptop, 2026-11-29; SF 1 and SF 10)
 matched DuckDB everywhere. In the third, the planner (grouped tests,
 `--split warp`, and zone maps checked once per chunk) was 4% faster than the
 unplanned packed kernel on TPC-H order, 38% faster on sorted rows and level with it on
-shuffled rows; packed kernels were about 22x faster than DuckDB. Analysis:
-[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) sections 9.9-9.11; next steps:
+shuffled rows, in kernel time. A fourth run (2026-11-30) showed that planning
+itself cost more than it saved (up to 363 ms; now about 0.5 ms with the same plans, GPU
+rerun pending), that our kernels are about 12x faster than DuckDB on a compressed
+table (23x on an uncompressed one; kernel time against whole queries), and that
+Sirius's GPU backend had not installed (fixed for the rerun). Analysis:
+[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) sections 9.9-9.13; next steps:
 [NEXT_STEPS.md](NEXT_STEPS.md).
 
 ## Setup
@@ -46,7 +50,7 @@ packedjit bench --data data/sf0.1 --suite planner --variants --out planner.csv  
 packedjit bench --data data/sf0.1 --suite levels --out levels.csv                # specialization matrix
 packedjit bench --data data/sf0.1 --suite reduce --variants --out reduce.csv     # atomics: thread vs warp vs block
 packedjit bench --data data/sf0.1 --suite cache --count 20 --out cache.csv       # E3
-packedjit bench --data data/sf0.1 --suite duckdb --variants --out duckdb.csv     # E2: DuckDB on the CPU
+packedjit bench --data data/sf0.1 --suite duckdb --variants --out duckdb.csv     # E2: DuckDB on the CPU, compressed file and in memory
 packedjit bench --data data/sf0.1 --suite cudf --variants --out cudf.csv         # E2: cuDF on the GPU (if installed)
 packedjit bench --data data/sf0.1 --suite sirius --variants --out sirius.csv     # E2: Sirius on the GPU (Linux, DuckDB >= 2.0.1)
 packedjit bench --data data/sf0.1 --backend cuda --suite endtoend --variants     # ours, SQL in, rows out

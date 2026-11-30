@@ -130,7 +130,11 @@ def test_baselines_answer_like_duckdb(cat):
         extra.append((f"random{len(extra)}", sql))
     duck = baselines.run_duckdb(cat, queries_, repeats=1)
     frames = baselines.run_frames(cat, queries_ + extra, pandas, "pandas", repeats=1)
-    assert len(duck) == len(queries_) and all(r["correct"] for r in duck)
+    assert len(duck) == 2 * len(queries_) and all(r["correct"] for r in duck)
+    assert [r["system"] for r in duck] == ["duckdb-file"] * len(queries_) + ["duckdb"] * len(queries_)
+    # The two storages really differ: compressed on file, uncompressed in memory.
+    assert "BitPacking" in duck[0]["detail"] and "Uncompressed" not in duck[0]["detail"].split(",")[3]
+    assert "Uncompressed 100%" in duck[-1]["detail"]
     assert all(r["correct"] for r in frames), [r["query"] for r in frames if not r["correct"]]
     assert frames[0]["data_bytes"] > 0 and duck[0]["data_order"] == "tpch"
 
@@ -202,7 +206,75 @@ def test_sirius_unavailable_is_reported(cat, tmp_path, monkeypatch):
     with __import__("pytest").raises(baselines.SiriusUnavailable):
         baselines.run_sirius(cat, bench.query_set(cat, ["q6"]), repeats=1, workdir=tmp_path)
     assert cli.main(["bench", "--data", str(cat.path), "--suite", "sirius", "--queries", "q6",
-                     "--repeats", "1", "--workdir", str(tmp_path)]) == 0
+                     "--repeats", "1", "--workdir", str(tmp_path)]) == 1
+    assert not list(tmp_path.glob("*.duckdb"))
+
+
+def _fake_status(loaded, reason):
+    return [f"create or replace macro sirius_status() as table select true driver_found, '13.0' "
+            f"cuda_driver_version, 'sirius_cuda13' backend, {loaded} backend_loaded, {loaded} gpu_execution, "
+            f"{reason} fallback_reason"]
+
+
+def test_sirius_without_its_gpu_backend_is_unavailable(cat, tmp_path, monkeypatch, capsys):
+    # LOAD sirius succeeds even when the GPU backend did not install (2026-11-30
+    # run); sirius_status() is what tells. A macro plays its part here.
+    import pytest
+
+    from packedjit import baselines
+    monkeypatch.delenv("SIRIUS_CONFIG_FILE", raising=False)
+    monkeypatch.setattr(baselines, "SIRIUS_SETUP", _fake_status("false", "'download timed out'"))
+    with pytest.raises(baselines.SiriusUnavailable, match="download timed out"):
+        baselines.run_sirius(cat, bench.query_set(cat, ["q6"]), repeats=1, workdir=tmp_path)
+    assert baselines.check_sirius(tmp_path) == 1
+    assert "download timed out" in capsys.readouterr().out
+    monkeypatch.setattr(baselines, "SIRIUS_SETUP", _fake_status("true", "null"))
+    assert baselines.check_sirius(tmp_path) == 0
+    assert "Sirius GPU backend loaded" in capsys.readouterr().out
+    assert "usage_limit_fraction" in (tmp_path / "sirius.yaml").read_text()  # caps apply to the check too
+    monkeypatch.setattr(baselines, "SIRIUS_SETUP", ["select 1"])  # no sirius_status at all
+    assert baselines.check_sirius(tmp_path) == 1
+
+
+def test_sirius_download_gets_a_long_timeout():
+    # Plain SET reaches only this connection (http_timeout is session-scoped).
+    import duckdb
+
+    from packedjit import baselines
+    sets = [s for s in baselines.SIRIUS_SETUP if "http_timeout" in s]
+    assert baselines.SIRIUS_SETUP.index(sets[-1]) < baselines.SIRIUS_SETUP.index("install sirius")
+    con = duckdb.connect()
+    try:
+        con.execute("load httpfs")
+    except duckdb.Error:
+        __import__("pytest").skip("httpfs is not installed")
+    for s in sets:
+        con.execute(s)
+    for c in (con, con.cursor()):  # this connection, and a new one on the same database
+        assert int(c.execute("select current_setting('http_timeout')").fetchone()[0]) == baselines.SIRIUS_HTTP_TIMEOUT
+
+
+def test_report_on_the_core_suite_does_not_claim_regret(cat, tmp_path):
+    from packedjit import report
+    recs = bench.run_matrix(cat, "twin", ["q6"], bench.core_configs(), repeats=1, with_variants=False)
+    bench.write_csv(recs, tmp_path / "planner_tpch.csv")
+    text = report.report(tmp_path)
+    regret = text.split("## 5. Planner regret")[1].split("## 6.")[0]
+    assert "| n/a | n/a | n/a |" in regret and "0/1" not in regret
+    planning = text.split("## 10. Planning overhead")[1]
+    assert "| tpch | q6 | 1 |" in planning and "| tpch | all | 1 |" in planning
+    row = [x.strip() for x in next(l for l in planning.splitlines() if "| tpch | q6 |" in l).strip("|").split("|")]
+    by = {r["config"]: r for r in recs}
+    a, b = by[report.GROUPED_NARROW], by[report.NAIVE]
+    assert abs(float(row[5]) - (a["codegen_ms"] - b["codegen_ms"])) < 2e-3
+    assert abs(float(row[6]) - (b["run_ms_median"] - a["run_ms_median"])) < 2e-3
+
+
+def test_report_separates_wrong_from_not_run(tmp_path):
+    from packedjit import report
+    (tmp_path / "sirius_tpch.csv").write_text(
+        "query,system,run_ms_median,correct\nq1,sirius,,0\nq6,sirius,1.5,0\nq7,sirius,1.5,1\n")
+    assert "| sirius_tpch.csv | 3 | 1 | 1 |" in report.correctness(tmp_path)
 
 
 def test_endtoend_and_per_order_report(cat, sorted_cat, tmp_path, monkeypatch):
@@ -224,6 +296,8 @@ def test_endtoend_and_per_order_report(cat, sorted_cat, tmp_path, monkeypatch):
     for name in ("ours (end to end)", "duckdb", "sirius", "sirius-raw", "sirius-cpu"):
         assert name in text
     assert "x the time of our planner kernel" in text
+    assert "- duckdb-file: " in text and "x the time of ours end to end" in text
+    assert "| ours (end to end) | duckdb-file | duckdb |" in text
 
 
 def test_sirius_failed_pin_is_recorded(cat, tmp_path, monkeypatch):

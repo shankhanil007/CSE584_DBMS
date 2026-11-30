@@ -79,7 +79,7 @@ step "4. experiments"
 nvidia-smi --query-gpu=timestamp,pstate,clocks.sm,clocks.mem,temperature.gpu,power.draw,utilization.gpu \
     --format=csv,noheader -lms 500 > "$OUT/gpu_trace.csv" 2>/dev/null &
 TRACE=$!
-trap 'kill $TRACE 2>/dev/null' EXIT
+trap 'kill $TRACE 2>/dev/null || true' EXIT
 # Keep the GPU busy for 15 s first, so the first suite does not start at idle
 # clocks (in the first SF 1 run the first suite was about 2.5x slower than the rest).
 gpu_state "before warm-up"
@@ -111,13 +111,13 @@ packedjit bench --data "data/sf${SF}_tpch" --backend cuda --suite cache --count 
     --out "$OUT/cache.csv" | tee "$OUT/cache.txt"
 gpu_state "after cache"
 # E2: the same queries in existing systems. DuckDB uses every CPU thread.
-packedjit bench --data "data/sf${SF}_tpch" --suite duckdb --variants --repeats 25 \
+packedjit bench --data "data/sf${SF}_tpch" --suite duckdb --variants --repeats 25 --workdir "$OUT/duckdb_work" \
     --out "$OUT/duckdb.csv" | tee "$OUT/duckdb.txt"
 gpu_state "before cudf"
 packedjit bench --data "data/sf${SF}_tpch" --suite cudf --variants --repeats 25 \
     --out "$OUT/cudf.csv" | tee "$OUT/cudf.txt"
 gpu_state "after cudf"
-kill $TRACE 2>/dev/null
+kill $TRACE 2>/dev/null || true  # it may have exited; the report must still run
 
 step "5. inside the kernels (SASS, registers, Nsight Compute if allowed)"
 for O in tpch sorted; do

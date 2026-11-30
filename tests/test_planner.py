@@ -298,3 +298,79 @@ def test_row_zone_check_is_the_old_loop(sorted_cat):
     assert "nchunks" in new and "i >> chunk_shift" not in new
     with pytest.raises(ValueError):
         Options("C", **ALL_RULES, zone_check="block")
+
+
+# -- the fast order search against the model it implements ---------------------------
+
+
+def _random_stages(c, rng, k):
+    cols = rng.choice(["l_shipdate", "l_discount", "l_quantity", "l_tax", "l_partkey", "l_extendedprice"], k,
+                      replace=False)
+    out = []
+    for name in cols:
+        col = c.column(str(name))
+        a, b = sorted(int(x) for x in rng.integers(col.min, col.max + 1, 2))
+        lo, hi = (a, b) if rng.random() < 0.7 else (None, b) if rng.random() < 0.5 else (a, None)
+        if lo is not None and hi is not None and rng.random() < 0.1:
+            lo, hi = hi + 1, lo  # an empty range, as const_args kernels can have
+        sel = planner.estimate_selectivity(lo, hi, col.min, col.max)
+        out.append(planner.Stage(str(name), lo, hi, sel, planner.read_bits(c, str(name), "C")))
+    return out
+
+
+@pytest.mark.parametrize("split", planner.SPLITS)
+@pytest.mark.parametrize("zone_skip", [False, True])
+def test_order_search_equals_trying_every_order(cat, sorted_cat, zone_skip, split):
+    import itertools
+
+    import numpy as np
+    rng = np.random.default_rng(584)
+    for c in (cat, sorted_cat):
+        weights = planner._chunk_weights(c)
+        for _ in range(12):
+            stages = _random_stages(c, rng, int(rng.integers(1, 6)))
+            sels = {s.col: planner.chunk_selectivity(s, c) for s in stages}
+            model = planner.WarpModel(stages, c, zone_skip)
+            costs = {}
+            for perm in itertools.permutations(stages):
+                reach = planner.warp_reach(perm, sels, weights, zone_skip)
+                groups = planner.group_stages(reach, split)
+                cost = planner.warp_cost(perm, sels, weights, zone_skip, groups)
+                assert model.reach(perm) == pytest.approx(reach, abs=1e-9)
+                assert model.cost(perm, groups) == pytest.approx(cost, abs=1e-9)
+                costs[tuple(s.col for s in perm)] = (cost, groups[-1] + 1)
+            chosen = planner.order_stages(stages, "warp", c, zone_skip, split)
+            cost, tests = costs[tuple(s.col for s in chosen)]
+            best = min(v[0] for v in costs.values())
+            assert cost == pytest.approx(best, abs=1e-9)
+            assert tests == min(t for v, t in costs.values() if v <= best + 1e-12)
+            for s in stages:
+                assert model.zone_ok[s.col] == bool(planner._zone_ok(s, c).all())
+
+
+def test_sampled_model_stays_close_and_skips_dead_chunks_exactly(sorted_cat):
+    import numpy as np
+    rng = np.random.default_rng(7)
+    c = sorted_cat
+    weights = planner._chunk_weights(c)
+    for _ in range(20):
+        stages = _random_stages(c, rng, 3)
+        sels = {s.col: planner.chunk_selectivity(s, c) for s in stages}
+        full = planner.WarpModel(stages, c, True)
+        some = planner.WarpModel(stages, c, True, sample_chunks=20)
+        assert len(some.weights) <= 20 and some.total == full.total == c.n
+        assert some.live == full.live  # the zone check is never sampled
+        assert full.live == pytest.approx(weights[~planner._dead_chunks(stages, sels)].sum())
+        assert some.weights.sum() == pytest.approx(some.live)
+        assert some.reach(stages) == pytest.approx(full.reach(stages), abs=0.15)
+
+
+def test_order_search_cost_does_not_grow_with_the_number_of_orders(cat, monkeypatch):
+    # One pass over the chunks per subset of stages, never per order.
+    import numpy as np
+    calls = []
+    real = planner._warp_prob_fast
+    monkeypatch.setattr(planner, "_warp_prob_fast", lambda p: calls.append(1) or real(p))
+    stages = _random_stages(cat, np.random.default_rng(3), 6)
+    planner.order_stages(stages, "warp", cat, True, "warp")
+    assert len(calls) <= 2 ** 6 < 720  # 6! = 720 orders

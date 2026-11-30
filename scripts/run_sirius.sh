@@ -9,7 +9,8 @@
 # For each row order (TPC-H, sorted by ship date, shuffled):
 #   core_<order>      our kernels: plain, naive packed, the planner's choice (kernel time)
 #   endtoend_<order>  our engine: SQL in, rows out, kernel cached (wall clock)
-#   duckdb_<order>    DuckDB on the CPU, all threads, same row order (wall clock)
+#   duckdb_<order>    DuckDB on the CPU, all threads, same row order (wall clock): a
+#                     checkpointed, compressed file and an uncompressed in-memory copy
 #   sirius_<order>    Sirius with lineitem pinned on the GPU, its compression on and off,
 #                     CPU fallback off; then the same process with gpu_execution off
 # Q1, Q6 and the 30 Q6 variants; 5 warm-ups and 25 timed runs each; every answer
@@ -21,6 +22,8 @@
 # io_uring enabled (kernel.io_uring_disabled=0). Not documented for WSL or the
 # RTX 50 series: step 1 says whether it loads. Memory caps for Sirius:
 # PACKEDJIT_SIRIUS_GPU_FRACTION (default 0.8), PACKEDJIT_SIRIUS_HOST_BYTES (default 4Gi).
+# PACKEDJIT_SIRIUS_HTTP_TIMEOUT (default 900 s) bounds its download; SKIP_SIRIUS=1 runs
+# everything else without it.
 set -euo pipefail
 
 SF="${1:-10}"
@@ -37,16 +40,17 @@ df -h . | tee "$OUT/disk.txt"  # each row order writes a temporary copy of 8 lin
 uname -a | tee "$OUT/uname.txt"
 cat /proc/sys/kernel/io_uring_disabled 2>/dev/null | sed 's/^/kernel.io_uring_disabled = /' | tee -a "$OUT/uname.txt" \
     || echo "kernel.io_uring_disabled: not present" | tee -a "$OUT/uname.txt"
-python - <<'PY' 2>&1 | tee "$OUT/sirius_load.txt" || true  # the check below reports a failure
-import duckdb
-print("DuckDB", duckdb.__version__)
-con = duckdb.connect()
-con.execute("install sirius")
-con.execute("load sirius")
-print("Sirius loaded")
-PY
-grep -q "Sirius loaded" "$OUT/sirius_load.txt" || {
-    echo "Sirius did not load; see $OUT/sirius_load.txt and NEXT_STEPS.md"; exit 1; }
+if [ "${SKIP_SIRIUS:-0}" = 1 ]; then
+    echo "SKIP_SIRIUS=1: Sirius not installed and not timed" | tee "$OUT/sirius_load.txt"
+else
+    # Installs Sirius and its GPU backend (a 727 MB download for CUDA 13, once), under the
+    # same memory caps as the runs, and prints sirius_status(). LOAD sirius succeeds even
+    # when the backend is missing, so only backend_loaded counts. stderr has the progress lines.
+    python -m packedjit.baselines "$OUT/sirius_work" 2>&1 | tee "$OUT/sirius_load.txt" || {
+        echo "Sirius cannot use the GPU; see $OUT/sirius_load.txt and NEXT_STEPS.md (nothing was timed)."
+        echo "To run everything except Sirius: SKIP_SIRIUS=1 scripts/run_sirius.sh $SF"
+        exit 1; }
+fi
 
 step "2. data"
 for ORDER in tpch sorted:l_shipdate shuffled; do
@@ -63,21 +67,22 @@ step "3. the same queries in every system"
 nvidia-smi --query-gpu=timestamp,pstate,clocks.sm,clocks.mem,temperature.gpu,power.draw,utilization.gpu,memory.used \
     --format=csv,noheader -lms 500 > "$OUT/gpu_trace.csv" 2>/dev/null &
 TRACE=$!
-trap 'kill $TRACE 2>/dev/null' EXIT
+trap 'kill $TRACE 2>/dev/null || true' EXIT
 for O in tpch sorted shuffled; do
     D="data/sf${SF}_${O}"
     packedjit bench --data "$D" --backend cuda --suite core --variants --queries q1 q6 --repeats 25 \
         --out "$OUT/planner_${O}.csv" | tee "$OUT/core_${O}.txt"
     packedjit bench --data "$D" --backend cuda --suite endtoend --variants --repeats 25 \
         --out "$OUT/endtoend_${O}.csv" | tee "$OUT/endtoend_${O}.txt"
-    packedjit bench --data "$D" --suite duckdb --variants --repeats 25 \
+    packedjit bench --data "$D" --suite duckdb --variants --repeats 25 --workdir "$OUT/duckdb_work" \
         --out "$OUT/duckdb_${O}.csv" | tee "$OUT/duckdb_${O}.txt"
-    packedjit bench --data "$D" --suite sirius --variants --repeats 25 --workdir "$OUT/sirius_work" \
+    [ "${SKIP_SIRIUS:-0}" = 1 ] || packedjit bench --data "$D" --suite sirius --variants --repeats 25 --workdir "$OUT/sirius_work" \
         --out "$OUT/sirius_${O}.csv" 2>&1 | tee "$OUT/sirius_${O}.txt" \
         || echo "Sirius failed on ${O}: see $OUT/sirius_${O}.txt (continuing with the next row order)"
 done
-kill $TRACE 2>/dev/null
-rm -f "$OUT"/sirius_work/*.duckdb "$OUT"/sirius_work/*.wal  # left only if Sirius crashed; keep the config
+kill $TRACE 2>/dev/null || true  # it may have exited; the report must still run
+# Left only if a suite crashed; keep Sirius's config.
+rm -f "$OUT"/sirius_work/*.duckdb "$OUT"/sirius_work/*.wal "$OUT"/duckdb_work/*.duckdb "$OUT"/duckdb_work/*.wal
 # Sirius logs (from a source build) go to log/; copy them if present.
 [ -d log ] && cp -r log "$OUT/sirius_log" || true
 

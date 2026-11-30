@@ -127,6 +127,16 @@ class Catalog:
                 self._cache[key] = zone_map(self.plain(col), self.chunk_shift)
         return self._cache[key]
 
+    def zone_bounds(self, name: str) -> tuple[np.ndarray, np.ndarray]:
+        """Per-chunk minimum and maximum as two arrays, of length 1 if every chunk has the same."""
+        key = ("zone_bounds", name)
+        if key not in self._cache:
+            zone = self.zone(name)
+            if (zone == zone[0]).all():
+                zone = zone[:1]
+            self._cache[key] = (zone[:, 0].copy(), zone[:, 1].copy())
+        return self._cache[key]
+
     @property
     def nchunks(self) -> int:
         rows = 1 << self.chunk_shift

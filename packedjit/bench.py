@@ -17,8 +17,8 @@ Six suites:
                kernel arguments.
 - ``core``     plain, naive packed and the planner's choice only, for E2
                (``scripts/run_sirius.sh``).
-- ``duckdb``   experiment E2: the same queries in DuckDB on the CPU
-               (baselines.py).
+- ``duckdb``   experiment E2: the same queries in DuckDB on the CPU, on a
+               compressed database file and an in-memory copy (baselines.py).
 - ``cudf``     experiment E2: the same queries in cuDF on the GPU, if it is
                installed (baselines.py).
 - ``sirius``   experiment E2: the same queries in Sirius on the GPU (pinned,
@@ -183,10 +183,15 @@ def run_matrix(cat: Catalog, backend: str = "twin", query_names=None, configs=No
             for cfg in configs:
                 opt = cfg.options
                 layout = codegen.layout_for(opt, cfg.layout)
-                start = time.perf_counter()
-                bound = sqlfront.bind(sql, cat)
-                kernel = codegen.generate(bound, cat, opt, layout)
-                codegen_s = time.perf_counter() - start
+                # Bind, plan and generate (no compile): the median of 5, after a
+                # first call that reads the zone maps from disk.
+                times = []
+                for _ in range(6):
+                    start = time.perf_counter()
+                    bound = sqlfront.bind(sql, cat)
+                    kernel = codegen.generate(bound, cat, opt, layout)
+                    times.append(time.perf_counter() - start)
+                codegen_s = statistics.median(times[1:])
                 raw, compile_s, runs = _measure(backend, kernel, bound, cat, cfg.layout, repeats)
                 rows = result.finalize(bound, raw, cat)
                 work = planner.simulate(bound, cat, kernel.plan, opt.late_unpack, opt.zone_skip,
