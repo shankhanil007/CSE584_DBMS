@@ -1,0 +1,35 @@
+NVIDIA GeForce RTX 5070 Ti Laptop GPU, 11.9 GiB (10.8 GiB free), CuPy 14.2.0
+data: 59,986,052 rows in tpch order; suite levels
+query           config                                               vals/row bits/thr bits/warp compile ms    run ms     MiB  ok
+---------------------------------------------------------------------------------------------------------------------------------
+q6              P/plain                                                  4.00   128.00    128.00       74.8     1.358  915.31  yes
+q6              P+late/plain                                             3.02    96.61    108.90       54.6     1.527  915.31  yes
+q6              A/uniform                                                4.00    46.00     46.00       46.2     1.669  328.94  yes
+q6              A+late/uniform                                           3.02    22.46     31.68       46.8     1.424  328.94  yes
+q6              A/chunked                                                4.00    46.00     46.00       52.7     1.730  334.30  yes
+q6              A+late/chunked                                           3.02    22.46     31.68       42.9     1.448  334.30  yes
+q6              C/uniform                                                4.00    46.00     46.00       57.3     0.626  328.94  yes
+q6              C+enc/uniform                                            4.00    46.00     46.00       58.5     0.627  328.94  yes
+q6              C+late/uniform                                           3.02    22.46     31.68       60.1     0.628  328.94  yes
+q6              C+enc+late/uniform                                       3.02    22.46     31.68       58.6     0.625  328.94  yes
+q6              C+enc+late+args/uniform                                  3.02    22.46     31.68       63.2     0.927  328.94  yes
+q6              P+narrow/plain                                           4.00   128.00    128.00       40.6     1.401  915.31  yes
+q6              C+narrow/uniform                                         4.00    46.00     46.00       42.3     0.596  328.94  yes
+q6              C+enc+late+narrow/uniform                                3.02    22.46     31.68       39.4     0.593  328.94  yes
+q6              C+acc:index/uniform                                      4.00    46.00     46.00       60.9     0.628  328.94  yes
+q1              P/plain                                                  7.00   224.00    224.00       91.3     4.150 1601.80  yes
+q1              P+late/plain                                             6.92   221.30    224.00      114.5     3.461 1601.80  yes
+q1              A/uniform                                                7.00    53.00     53.00      103.5     4.271  379.00  yes
+q1              A+late/uniform                                           6.92    52.42     53.00       96.3     5.453  379.00  yes
+q1              A/chunked                                                7.00    53.00     53.00       99.0     4.715  388.38  yes
+q1              A+late/chunked                                           6.92    52.42     53.00      106.0     5.128  388.38  yes
+q1              C/uniform                                                7.00    53.00     53.00       89.6     2.783  379.00  yes
+q1              C+enc/uniform                                            7.00    53.00     53.00       87.8     2.491  379.00  yes
+q1              C+late/uniform                                           6.92    52.42     53.00       89.6     2.380  379.00  yes
+q1              C+enc+late/uniform                                       6.92    52.42     53.00       90.1     2.749  379.00  yes
+q1              C+enc+late+args/uniform                                  6.92    52.42     53.00       93.3     2.747  379.00  yes
+q1              P+narrow/plain                                           7.00   224.00    224.00       96.5     4.163 1601.80  yes
+q1              C+narrow/uniform                                         7.00    53.00     53.00       93.8     2.592  379.00  yes
+q1              C+enc+late+narrow/uniform                                6.92    52.42     53.00       99.1     2.925  379.00  yes
+q1              C+acc:index/uniform                                      7.00    53.00     53.00      113.9    17.764  379.00  yes
+wrote results/gpu-sf10-20261129-212553/levels.csv

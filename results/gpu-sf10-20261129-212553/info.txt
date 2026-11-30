@@ -1,0 +1,19 @@
+lineitem: 59986052 rows in tpch order, 1024 rows per chunk
+column            kind     scale width      base  plain KiB  uniform  chunked
+l_orderkey        int          0    26         1   234320.5 190385.4  78324.6
+l_partkey         int          0    21         1   234320.5 153772.9 155145.9
+l_suppkey         int          0    17         1   234320.5 124482.8 125855.8
+l_linenumber      int          0     3         1   234320.5  21967.6  23340.6
+l_quantity        decimal      0     6         1   234320.5  43935.1  45308.1
+l_extendedprice   decimal      2    24     90091   234320.5 175740.4 177113.4
+l_discount        decimal      2     4         0   234320.5  29290.1  30663.1
+l_tax             decimal      2     4         0   234320.5  29290.1  30663.1
+l_returnflag      dict         0     2         0   234320.5  14645.0  16018.0
+l_linestatus      dict         0     1         0   234320.5   7322.5   8695.5
+l_shipdate        date         0    12      8036   234320.5  87870.2  89243.2
+l_commitdate      date         0    12      8065   234320.5  87870.2  89243.2
+l_receiptdate     date         0    12      8037   234320.5  87870.2  89243.2
+l_shipinstruct    dict         0     2         0   234320.5  14645.0  16018.0
+l_shipmode        dict         0     3         0   234320.5  21967.6  23340.6
+total                                             3514807.71091055.1 998216.3
+skipped l_comment: 34378943 distinct strings, limit is 4096

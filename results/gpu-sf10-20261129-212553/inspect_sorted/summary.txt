@@ -1,0 +1,10 @@
+kernel                REG  LOCAL   SASS   LDG  LDL/STL   BRA  64-bit  ncu: SM % / memory %
+q1_index                ?      ?      0     0        0     0       0  - / -
+q1_switch               ?      ?      0     0        0     0       0  - / -
+q6_A                    ?      ?      0     0        0     0       0  - / -
+q6_C                    ?      ?      0     0        0     0       0  - / -
+q6_C_narrow             ?      ?      0     0        0     0       0  - / -
+q6_P                    ?      ?      0     0        0     0       0  - / -
+q6_grouped              ?      ?      0     0        0     0       0  - / -
+q6_grouped_narrow       ?      ?      0     0        0     0       0  - / -
+q6_staged               ?      ?      0     0        0     0       0  - / -

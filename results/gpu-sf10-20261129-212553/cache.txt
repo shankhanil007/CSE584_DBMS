@@ -1,0 +1,8 @@
+NVIDIA GeForce RTX 5070 Ti Laptop GPU, 11.9 GiB (10.8 GiB free), CuPy 14.2.0
+data: 59,986,052 rows in tpch order; suite cache
+mode                   queries  hits  compile ms    run ms   total ms  ok
+-------------------------------------------------------------------------
+no cache                    50     0      2805.4     46.74     2852.1  yes
+cache                       50     1      2560.1     46.24     2606.3  yes
+cache + const args          50    49        45.2     49.73       95.0  yes
+wrote results/gpu-sf10-20261129-212553/cache.csv
