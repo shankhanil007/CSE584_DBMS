@@ -8,17 +8,18 @@ project for CSE 584, Fall 2026. **Start with
 (spec, status, results, next steps). [HANDOFF.md](HANDOFF.md) is the older
 October plan. **What to do now: [NEXT_STEPS.md](NEXT_STEPS.md).**
 
-**Status.** Everything runs and is tested on a laptop without a GPU (329
+**Status.** Everything runs and is tested on a laptop without a GPU (332
 tests). Three GPU runs (RTX 5070 Ti Laptop, 2026-11-29; SF 1 and SF 10)
 matched DuckDB everywhere. In the third, the planner (grouped tests,
 `--split warp`, and zone maps checked once per chunk) was 4% faster than the
 unplanned packed kernel on TPC-H order, 38% faster on sorted rows and level with it on
 shuffled rows, in kernel time. A fourth run (2026-11-30) showed that planning
-itself cost more than it saved (up to 363 ms; now about 0.5 ms with the same plans, GPU
-rerun pending), that our kernels are about 12x faster than DuckDB on a compressed
-table (23x on an uncompressed one; kernel time against whole queries), and that
-Sirius's GPU backend had not installed (fixed for the rerun). Analysis:
-[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) sections 9.9-9.13; next steps:
+itself cost more than it saved (up to 363 ms). A fifth, with that fixed (about 1 ms at
+5 filters, same kernels), was 4-6x faster end to end than DuckDB on a compressed table,
+on all 32 queries; planning still pays for itself on only 4, 11 and 2 of 32 (TPC-H,
+sorted, shuffled). Sirius has not run yet: DuckDB's download limit stopped its first
+install (fixed), and the second run skipped it. Analysis:
+[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) sections 9.9-9.14; next steps:
 [NEXT_STEPS.md](NEXT_STEPS.md).
 
 ## Setup

@@ -236,11 +236,16 @@ def test_sirius_without_its_gpu_backend_is_unavailable(cat, tmp_path, monkeypatc
     assert baselines.check_sirius(tmp_path) == 1
 
 
-def test_sirius_download_gets_a_long_timeout():
+def test_sirius_download_setup():
     # Plain SET reaches only this connection (http_timeout is session-scoped).
     import duckdb
 
     from packedjit import baselines
+    # Without httpfs DuckDB's HTTP client rejects responses over 100 MiB; the backend is 727 MB.
+    assert baselines.SIRIUS_SETUP.index("load httpfs") < baselines.SIRIUS_SETUP.index("install sirius")
+    # http_timeout is how long a transfer may stall, on each of 8 tries: keep it short.
+    if "PACKEDJIT_SIRIUS_HTTP_TIMEOUT" not in __import__("os").environ:
+        assert baselines.SIRIUS_HTTP_TIMEOUT == 60
     sets = [s for s in baselines.SIRIUS_SETUP if "http_timeout" in s]
     assert baselines.SIRIUS_SETUP.index(sets[-1]) < baselines.SIRIUS_SETUP.index("install sirius")
     con = duckdb.connect()
@@ -252,6 +257,59 @@ def test_sirius_download_gets_a_long_timeout():
         con.execute(s)
     for c in (con, con.cursor()):  # this connection, and a new one on the same database
         assert int(c.execute("select current_setting('http_timeout')").fetchone()[0]) == baselines.SIRIUS_HTTP_TIMEOUT
+
+
+def _logged(tmp_path, code):
+    """Run check_sirius_logged on a stand-in child; (exit code, saved log)."""
+    import sys
+
+    from packedjit import baselines
+    got = baselines.check_sirius_logged(tmp_path / "work", tmp_path / "log.txt", [sys.executable, "-u", "-c", code])
+    return got, (tmp_path / "log.txt").read_text()
+
+
+def test_sirius_check_saves_everything_it_prints(tmp_path, capsys):
+    # The second run's reason for skipping Sirius was never saved (2026-11-30).
+    code, log = _logged(tmp_path, "import os, pathlib, sys; os.write(2, b'from C++ stderr\\n');"
+                                  "print('status in', pathlib.Path.home() / 'x'); sys.exit(1)")
+    assert code == 1
+    assert log.startswith("== Sirius check")  # run_sirius.sh looks for this line
+    for text in ("from C++ stderr", "status in ~/x", "libnvidia-ml.so.1", "extensions before:", "extensions after:",
+                 "the check failed (exit code 1)"):
+        assert text in log
+    assert log in capsys.readouterr().out
+    code, log = _logged(tmp_path, "print('fine')")
+    assert code == 0 and "the check passed" in log
+
+
+def test_sirius_check_records_a_crash(tmp_path):
+    code, log = _logged(tmp_path, "import os, signal; print('loading', flush=True); os.kill(os.getpid(), signal.SIGABRT)")
+    assert code == 1
+    assert "loading" in log and "killed by signal 6: SIGABRT" in log and "extensions after:" in log
+
+
+def test_sirius_check_records_an_interrupt(tmp_path):
+    # Ctrl-C during a stalled download.
+    import signal
+    import subprocess
+    import sys
+    import time
+
+    log = tmp_path / "log.txt"
+    parent = subprocess.Popen(
+        [sys.executable, "-c", "import sys; from packedjit import baselines; sys.exit(baselines.check_sirius_logged("
+         "sys.argv[1], sys.argv[2], [sys.executable, '-u', '-c', 'import time; print(\"installing\"); time.sleep(60)']))",
+         str(tmp_path), str(log)], stdout=subprocess.DEVNULL)
+    try:
+        for _ in range(300):
+            if log.exists() and "installing\n" in log.read_text():
+                break
+            time.sleep(0.1)
+        parent.send_signal(signal.SIGINT)
+        assert parent.wait(timeout=20) == 130
+    finally:
+        parent.kill()
+    assert "interrupted with Ctrl-C after" in log.read_text()
 
 
 def test_report_on_the_core_suite_does_not_claim_regret(cat, tmp_path):

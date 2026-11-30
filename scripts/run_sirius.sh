@@ -22,8 +22,9 @@
 # io_uring enabled (kernel.io_uring_disabled=0). Not documented for WSL or the
 # RTX 50 series: step 1 says whether it loads. Memory caps for Sirius:
 # PACKEDJIT_SIRIUS_GPU_FRACTION (default 0.8), PACKEDJIT_SIRIUS_HOST_BYTES (default 4Gi).
-# PACKEDJIT_SIRIUS_HTTP_TIMEOUT (default 900 s) bounds its download; SKIP_SIRIUS=1 runs
-# everything else without it.
+# PACKEDJIT_SIRIUS_HTTP_TIMEOUT (default 60 s) is how long its download may stall, not how
+# long it may take. SKIP_SIRIUS=1 runs everything else without it, and keeps the log of the
+# last check (sirius_load.txt) so that the reason for skipping is not lost.
 set -euo pipefail
 
 SF="${1:-10}"
@@ -42,12 +43,26 @@ cat /proc/sys/kernel/io_uring_disabled 2>/dev/null | sed 's/^/kernel.io_uring_di
     || echo "kernel.io_uring_disabled: not present" | tee -a "$OUT/uname.txt"
 if [ "${SKIP_SIRIUS:-0}" = 1 ]; then
     echo "SKIP_SIRIUS=1: Sirius not installed and not timed" | tee "$OUT/sirius_load.txt"
+    LAST=""
+    for F in results/sirius-*/sirius_load.txt; do  # the newest saved check, if any
+        case "$(head -1 "$F" 2>/dev/null)" in "== Sirius check"*) ;; *) continue ;; esac
+        if [ -z "$LAST" ] || [ "$F" -nt "$LAST" ]; then LAST="$F"; fi
+    done
+    if [ -n "$LAST" ]; then
+        { echo "last check, copied from $LAST:"; cat "$LAST"; } >> "$OUT/sirius_load.txt"
+        echo "the last check ($LAST) was copied into $OUT/sirius_load.txt"
+    else
+        echo "no saved check found: run  python -m packedjit.baselines  first, so that the reason is recorded" \
+            | tee -a "$OUT/sirius_load.txt"
+    fi
 else
     # Installs Sirius and its GPU backend (a 727 MB download for CUDA 13, once), under the
     # same memory caps as the runs, and prints sirius_status(). LOAD sirius succeeds even
-    # when the backend is missing, so only backend_loaded counts. stderr has the progress lines.
-    python -m packedjit.baselines "$OUT/sirius_work" 2>&1 | tee "$OUT/sirius_load.txt" || {
+    # when the backend is missing, so only backend_loaded counts. Everything printed is
+    # saved in sirius_load.txt, also if the check crashes or is interrupted.
+    python -m packedjit.baselines "$OUT/sirius_work" "$OUT/sirius_load.txt" || {
         echo "Sirius cannot use the GPU; see $OUT/sirius_load.txt and NEXT_STEPS.md (nothing was timed)."
+        echo "Keep and commit $OUT: it holds the reason."
         echo "To run everything except Sirius: SKIP_SIRIUS=1 scripts/run_sirius.sh $SF"
         exit 1; }
 fi

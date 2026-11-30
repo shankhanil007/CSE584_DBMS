@@ -1,6 +1,6 @@
 # Project context: Encoding-aware GPU kernels for bit-packed columns
 
-**Read this file first.** It is the single, complete briefing for anyone (a person or an AI assistant) picking up this project. It was written on 2026-11-29 (updated the same evening with the first GPU run, section 9.8; the second GPU run at SF 1 and SF 10, section 9.9; and the code changes made in response, with their evidence and predictions, section 9.10; the third GPU run that tested them, section 9.11; the Sirius comparison prepared on branch `sirius`, section 9.12; status in section 12) and supersedes [HANDOFF.md](HANDOFF.md), which is the older October 2026 plan and is kept for history. Where the two differ, this file wins.
+**Read this file first.** It is the single, complete briefing for anyone (a person or an AI assistant) picking up this project. It was written on 2026-11-29 (updated the same evening with the first GPU run, section 9.8; the second GPU run at SF 1 and SF 10, section 9.9; and the code changes made in response, with their evidence and predictions, section 9.10; the third GPU run that tested them, section 9.11; the Sirius comparison prepared on branch `sirius`, section 9.12; its first two attempts and the planner's overhead, sections 9.13 and 9.14; status in section 12) and supersedes [HANDOFF.md](HANDOFF.md), which is the older October 2026 plan and is kept for history. Where the two differ, this file wins.
 
 Contents:
 
@@ -899,7 +899,7 @@ Caveats for the report:
 - **Nsight Compute was refused access to the performance counters** (`ERR_NVGPUCTRPERM`).
 - **The prototype benchmark** now builds with `g++-14`, but 6 errors remain: glibc's `mathcalls.h` (`cospi`, `sinpi`, `rsqrt` and their float versions) conflicts with CUDA 12.8's `math_functions.h`. A newer CUDA toolkit is the likely fix (unverified). M1 is already met by the generated plain and packed kernels.
 
-### 9.12 Sirius comparison: the harness (2026-11-29, branch `sirius`; first attempt in 9.13)
+### 9.12 Sirius comparison: the harness (2026-11-29, branch `sirius`; attempts in 9.13 and 9.14)
 
 Sirius (CIDR 2026), the GPU baseline named in the deck, can now be timed on the same queries as our kernels and DuckDB: `scripts/run_sirius.sh [SF]`.
 
@@ -933,7 +933,7 @@ Sirius (CIDR 2026), the GPU baseline named in the deck, can now be timed on the 
 
 ### 9.13 First Sirius attempt, and what the planner costs (measured, SF 10, 2026-11-30, `results/sirius-sf10-20261130-130602/`)
 
-**Sirius did not run.** `INSTALL sirius` fetches a small loader; `LOAD sirius` then downloads the GPU backend (`sirius_cuda13`, 727 MB compressed). That install failed in all four processes after 60–67 s, and Sirius reported "queries run on DuckDB's CPU engine". `LOAD sirius` succeeds anyway, so our check passed; the pin then failed on a setting only the backend defines, and all 192 `sirius`/`sirius-raw` records are empty. The likely cause is DuckDB's default HTTP timeout of 30 s (its Sirius page advises `http_timeout = 900`); `fallback_reason` was not captured, so this is **not proven**. The same page lists Blackwell GPUs as supported. The `sirius-cpu` column of this run is plain DuckDB on a checkpointed database file.
+**Sirius did not run.** `INSTALL sirius` fetches a small loader; `LOAD sirius` then downloads the GPU backend (`sirius_cuda13`, 727 MB compressed). That install failed in all four processes after 60–67 s, and Sirius reported "queries run on DuckDB's CPU engine". `LOAD sirius` succeeds anyway, so our check passed; the pin then failed on a setting only the backend defines, and all 192 `sirius`/`sirius-raw` records are empty. The cause is a 100 MiB download limit in DuckDB's built-in HTTP client, **not a timeout** as this section first said; section 9.14 has the reproduction. DuckDB's Sirius page lists Blackwell GPUs as supported. The `sirius-cpu` column of this run is plain DuckDB on a checkpointed database file.
 
 **The DuckDB baseline of 9.11 was too weak.** It is an in-memory table that is never checkpointed, which DuckDB leaves uncompressed. The checkpointed file (compressed) was 1.88×, 2.02× and 1.92× faster (TPC-H, sorted, shuffled). Reproduced on the Mac at SF 1, where the stored segments are 100% `Uncompressed` in memory and bit-packed on file: Q1 16.1 vs 9.8 ms, Q6 unchanged. That compression explains the laptop's difference is an inference. Geometric means over 32 queries:
 
@@ -981,16 +981,62 @@ Planning time on the Mac, SF 10, median ms of `make_plan` (measured; old → new
 
 **Does it choose the same plans? (measured, SF 10, three orders, 5 seeds of variants)** With the planner's setting (`split=warp`, zone maps on): 480 of 480 identical. All four settings: 1,890 of 1,920; the other 30 are in the `split=each` ablation on sorted rows and cost under 0.0001% more in the exact model (ties). For seed 0, all 96 query/order pairs generate exactly the kernel source the GPU ran (same signature).
 
-**Does it pay off now? (derived, not measured on the GPU machine)** Generation time the planner adds on the Mac, against the kernel time it saved on the laptop: it pays off on 8 of 32 queries in TPC-H order, **20 of 32 on sorted rows**, 8 of 32 shuffled. The reasons it does not pay off elsewhere are now the small kernel savings on unclustered rows, not only planning time. Planning cost no longer grows with the table, while kernel savings do, so larger tables favour it (untested). The rerun of `scripts/run_sirius.sh` measures it: `packedjit report`, section 10.
+**Does it pay off now? (derived, not measured on the GPU machine)** Generation time the planner adds on the Mac, against the kernel time it saved on the laptop: it pays off on 8 of 32 queries in TPC-H order, **20 of 32 on sorted rows**, 8 of 32 shuffled. The reasons it does not pay off elsewhere are now the small kernel savings on unclustered rows, not only planning time. Planning cost no longer grows with the table, while kernel savings do, so larger tables favour it (untested). **The rerun measured it, and this projection was too optimistic:** 4, 11 and 2 of 32 (section 9.14).
 
 **What the report should say.** An optimizer's own cost has to be counted. Exhaustive per-chunk costing is affordable only with the subset trick and sampling. Kernel-only comparisons hid a planner that never paid for itself; every planner result must be given with and without planning time. State the laptop's old figures, the fix, and the rerun's figures together.
 
 **Other fixes after this run:**
-- **Sirius install.** `load_sirius` sets `http_timeout` (900 s) for both the session and the database, because in DuckDB 2.0.1 a plain `SET` reaches only the current connection while Sirius's loader installs through the database instance. It requires `sirius_status().backend_loaded` and reports `fallback_reason`. The check runs under the same memory caps as the runs (a successful load without them would pin 90% of host RAM). `SKIP_SIRIUS=1` runs the rest without Sirius.
+- **Sirius install.** `load_sirius` loads `httpfs` before Sirius, which is what removes the download limit (section 9.14). It also sets `http_timeout` (900 s then, 60 s since 9.14) for both the session and the database, because in DuckDB 2.0.1 a plain `SET` reaches only the current connection while Sirius's loader installs through the database instance. It requires `sirius_status().backend_loaded` and reports `fallback_reason`. The check runs under the same memory caps as the runs (a successful load without them would pin 90% of host RAM). `SKIP_SIRIUS=1` runs the rest without Sirius.
 - **DuckDB baseline.** `--suite duckdb` times `duckdb-file` (checkpointed, compressed; the one to lead with) and `duckdb` (in memory, uncompressed), and records the storage DuckDB actually used.
 - **`sirius-cpu` is not plain DuckDB** once Sirius loads: its docs say it disables some DuckDB optimizers. Use `duckdb-file`.
 - **Report.** Regret is "n/a" when no alternative configuration was run (this run's `report.md` shows 1.000 and 0/32, which mean nothing); "wrong" and "not run" are separate; each system is compared with our end-to-end time; section 10 reports planning overhead. `codegen_ms` is now a median of 5 instead of one call.
 - **Script.** It could end before the report if the `nvidia-smi` trace had already exited (found in a dry run).
+
+### 9.14 Second Sirius run: why the install failed, and the rerun's results (SF 10, 2026-11-30, `results/sirius-sf10-20261130-152732/`, commit `65aae8c`)
+
+**Sirius was skipped** (`SKIP_SIRIUS=1`), so there are still no Sirius numbers. The output of any failed check was not committed, so **why it was skipped is unknown**.
+
+#### Why the first install failed (measured, reproduced on Linux arm64 in Docker, DuckDB 2.0.1, stub driver reporting CUDA 13.4)
+
+- **Cause.** Without `httpfs` loaded, DuckDB downloads extensions with its built-in client (vendored cpp-httplib 0.53.1), whose default limit on a response body is 100 MiB (`CPPHTTPLIB_PAYLOAD_MAX_LENGTH`). Sirius's CUDA 13 backend is 727 MB for x86-64 (819 MB for arm64). No network and no timeout could have made the first attempt work.
+- **Reproduction.** The first attempt's two statements give the same messages, after 83.7 s. The reason it did not record is `Failed to read connection`.
+- **Control.** From a local server, 104,857,599 and 104,857,600 bytes download; 104,857,601 and 727,000,000 bytes fail after 4 tries with that error.
+- **Timing (derived).** 4 tries on each of 2 servers (DuckDB has a backup) at 100 MiB are 839 MB, or about 13 MB/s over the laptop's 60–67 s.
+- **The fix was in `65aae8c`, for another reason.** It loads `httpfs`, which uses libcurl and has no such limit: the arm64 backend installed in 81 s and, with today's check, in 82 s. In the container it then stops for want of `libnvidia-ml.so.1`, as expected.
+- **`http_timeout` is not a time limit on the download.** httpfs sets `CURLOPT_TIMEOUT` to 0 and uses the setting as the connection timeout and the low-speed time (below 1 KB/s). Measured with `http_timeout = 5`: a steady 16 s download succeeds; a stalled one fails after 50 s (4 tries) with `Timeout was reached`; a dropped connection fails after 4 tries with `Failure when receiving data from the peer`. Each try starts again from byte 0, and each server gets 4. At 900 s, a permanent stall would therefore hold one server's 4 tries for about an hour (derived). It is now 60 s.
+- **What the backend needs.** `libcuda.so.1`, `libnvidia-ml.so.1` and glibc 2.28 (from its ELF headers). The install peaked at 2.9 GB of memory. Installing it from a downloaded file does not work with signature checks on: its signature is trusted only from the community repository.
+
+**WSL is not a known blocker.** Sirius issue [#1873](https://github.com/sirius-db/sirius/issues/1873) (September 2026) reports a correct GPU query on WSL2 (RTX 4060, kernel 6.18.33.2, the same as the laptop's), with an absolute `host.capacity_bytes` because WSL reports the GPU's NUMA node as -1. Our `sirius.yaml` sets that too. It was an older source build on another GPU, so it does not prove our case.
+
+**The check now saves its reason.** `python -m packedjit.baselines` runs the check in a child process and saves everything printed, the machine facts (driver libraries, memory, `io_uring`, disk), the extension files before and after, and how it ended (exit code, crash signal, Ctrl-C) to `sirius_load.txt`. `SKIP_SIRIUS=1` copies the last saved check into the run's folder.
+
+#### What the rerun measured
+
+All 576 answers match DuckDB. All 288 kernels (96 per row order) have the signatures of the first Sirius run.
+
+| SF 10, 32 queries (geometric means) | TPC-H | Sorted | Shuffled |
+|---|---|---|---|
+| Our planner kernel vs DuckDB checkpointed file | 12.9× faster | 13.1× | 13.5× |
+| Our engine **end to end** vs DuckDB checkpointed file | **6.38× faster** | **4.10×** | **6.35×** |
+| Our engine end to end vs DuckDB in memory | 11.45× | 8.48× | 11.32× |
+| Queries where end to end beats the file (first Sirius run) | 32 (16) | 32 (10) | 32 (15) |
+| Planner vs naive packed, kernel time | −2.8% | −39.7% | −6.5% |
+| Planner slower than naive by more than 2%, kernel time | 9 of 32 | 4 of 32 | 8 of 32 |
+| Planner vs naive packed, **kernel + generation** | **+16.1%** | **+2.2%** | **+15.7%** |
+| Queries where the planner's kernel saving exceeds its added CPU time | **4 of 32** | **11 of 32** | **2 of 32** |
+
+Generation with the planner, median ms on the laptop by number of filters (first Sirius run → rerun):
+
+| Filters | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| TPC-H | 1.92 → 0.36 | 6.56 → 0.45 | 14.99 → 0.64 | 55.49 → 0.75 | 314.28 → 0.97 |
+| Sorted | 2.13 → 0.37 | 6.90 → 0.52 | 15.07 → 0.74 | 55.41 → 0.87 | 315.28 → 1.12 |
+| Shuffled | 1.88 → 0.48 | 6.54 → 0.52 | 14.77 → 0.66 | 54.22 → 0.76 | 320.51 → 1.05 |
+
+- **The overhead fix works:** generation is at most 1.2 ms on any query, with the same kernels, and end-to-end time is about 8× lower.
+- **Planning still rarely pays for itself at SF 10.** The planner adds a median 0.22, 0.35 and 0.29 ms of CPU time and saves 0.08, 0.29 and 0.10 ms of kernel time (TPC-H, sorted, shuffled).
+- **The projection of 8 / 20 / 8 was wrong** (measured 4 / 11 / 2). It combined the Mac's planning times with the laptop's kernel savings; on the laptop the planner adds 0.5–0.7 ms at 5 filters.
+- **Not tried:** caching the plan of a repeated query with the kernel would remove the cost on a hit; larger tables should favour the planner, since its cost no longer grows with the table.
 
 ---
 
@@ -1036,8 +1082,8 @@ Still open:
 13. **The prototype sorts rows by ship date before everything,** so its stage table is on sorted data. Per-thread counts do not depend on order; per-warp counts do. `packedjit` now covers TPC-H, sorted and shuffled order.
 22. ~~Packed kernels look instruction-bound~~ **Refuted at SF 10** (section 9.11): unplanned packed Q6 reaches about 78% of the bandwidth the plain kernel reaches, and `--narrow` saved only 1–5%. At SF 1, where the packed columns fit in L2, `--narrow` saved 8–13%. Bits read per warp stays the right first-order cost at SF 10.
 24. **The same Q6 kernel is faster in the levels suite than in the planner suite** (packed Q6: 0.626 vs 0.839 ms in the third run; 0.623 vs 0.967 in the second). Unexplained; possibly clock state, since the planner suite runs first. Compare configurations only within one suite.
-26. **Planning cost more than it saved** (section 9.13): up to 363 ms per query, against at most 0.63 ms of kernel time. Fixed in code (`WarpModel`: 0.04–0.5 ms, same plans); **to be confirmed on the GPU machine**. Projected to pay off on 8, 20 and 8 of 32 queries (TPC-H, sorted, shuffled).
-27. **Sirius's GPU backend failed to install** (section 9.13). The long timeout is the documented remedy; the cause is unproven until a rerun records `fallback_reason` or succeeds. WSL is still untested.
+26. **Planning cost more than it saved** (section 9.13): up to 363 ms per query, against at most 0.63 ms of kernel time. Fixed in code (`WarpModel`: 0.04–0.5 ms, same plans); confirmed on the GPU machine: at most 1.2 ms (section 9.14). It still pays off on only 4, 11 and 2 of 32 queries (TPC-H, sorted, shuffled).
+27. **Sirius's GPU backend failed to install** because DuckDB's built-in HTTP client rejects responses over 100 MiB (section 9.14). Load `httpfs` first; a longer timeout does not help. The second run skipped Sirius for an unrecorded reason, so loading it under WSL is still untested by us.
 28. **The DuckDB baseline up to 2026-11-30 was uncompressed** (section 9.13). Both storages are timed now.
 25. **The zone-map warp model misjudges TPC-H order** (problem 7) and cost one wrong grouping decision (`q6v_2f_1pct`, regret 1.17, section 9.11).
 23. **Static PTX counts are not GPU times.** clang's NVPTX output is before ptxas, and NVRTC's front end is not identical to clang's. Use them for "has local memory / has fewer 64-bit operations", never as speedups.
@@ -1066,8 +1112,8 @@ Still open:
 | M0 Encoder + catalog | Done | Q6 columns 2.78× smaller at SF 1; on the GPU at SF 10, Q6 needs 329 MiB packed vs. 915 MiB plain, Q1 379 vs. 1,602 MiB. |
 | M1 Hand-written CUDA Q6, packed and plain | Met by `packedjit`; the prototype benchmark still does not build | The laptop's glibc headers conflict with CUDA 12.8 (section 9.11). |
 | M2 Generator | Done | Every query, level and configuration matches DuckDB on the twin and on the GPU at SF 1 and SF 10 (three runs). |
-| M3 Planner, 5 rules, unpack counter, ablation | **Done; positive on kernel time, not yet on total time** | Against the naive packed kernel at SF 10: −4% (TPC-H order), −38% (sorted), +0.6% (shuffled); regret 1.02–1.07 (1.00–1.01 with 32-bit). Before the changes of 9.10: +11%, −4%, +18% (9.11). **Planning overhead** cancelled the saving on every query (9.13); reduced from up to 259 ms to 0.5 ms on 2026-11-30, GPU rerun pending. |
-| M4 NVRTC + cache, specialization, baselines | Done except Sirius (first attempt failed to install, fixed for the rerun, section 9.13) | E3: 30× less total time over 50 queries. Specialization: C 2.7× faster than A on Q6, break-even 55 runs. E2 (kernel time only): ours about 12× faster than DuckDB with 24 threads on a compressed file, 23× on an uncompressed in-memory table (gm over 32 queries); end to end slower than the file on about half the queries before the planning fix (9.13). cuDF slower than DuckDB (untuned). |
+| M3 Planner, 5 rules, unpack counter, ablation | **Done; positive on kernel time, not yet on total time** | Against the naive packed kernel at SF 10: −4% (TPC-H order), −38% (sorted), +0.6% (shuffled); regret 1.02–1.07 (1.00–1.01 with 32-bit). Before the changes of 9.10: +11%, −4%, +18% (9.11). **Planning overhead** cancelled the saving on every query (9.13); reduced on the laptop from up to about 320 ms to 1.1 ms, but still larger than the saving on most queries (9.14). |
+| M4 NVRTC + cache, specialization, baselines | Done except Sirius (install cause found and fixed; skipped in the second run, section 9.14) | E3: 30× less total time over 50 queries. Specialization: C 2.7× faster than A on Q6, break-even 55 runs. E2 (kernel time only): ours about 12× faster than DuckDB with 24 threads on a compressed file, 23× on an uncompressed in-memory table (gm over 32 queries); end to end 6.4×, 4.1× and 6.4× faster than the file (TPC-H, sorted, shuffled), on 32 of 32 queries, after the planning fix (9.14). cuDF slower than DuckDB (untuned). |
 
 Against the experiments: E1, E2 (without Sirius), E3, the specialization study, SF 1 and 10, planner vs. best configuration, bit-packing vs. RLE, sorted vs. shuffled, and GPU memory are all measured. Not done: Sirius, SASS and Nsight evidence (inspection failed; counters not permitted), and the stretch items.
 
@@ -1075,7 +1121,7 @@ Against the experiments: E1, E2 (without Sirius), E3, the specialization study, 
 - packing saves 2.2× at SF 10;
 - writing the encoding into the code saves 2.7× more on Q6;
 - time follows bits read per warp, not per thread;
-- warps erase the savings of separate filter tests on unclustered rows. A planner that decides from zone maps when to split, and checks zone maps once per chunk, matches or beats doing nothing on every row order **in kernel time**, and wins by 38% on sorted rows. Counting planning time, it never paid off until the fix of 9.13, which the rerun has to confirm.
+- warps erase the savings of separate filter tests on unclustered rows. A planner that decides from zone maps when to split, and checks zone maps once per chunk, matches or beats doing nothing on every row order **in kernel time**, and wins by 38% on sorted rows. Counting planning time, it never paid off before the fix of 9.13, and after it pays off on 4, 11 and 2 of 32 queries (9.14).
 
 What remains is the write-up, and optionally the experiments that make the claim more general (section 13).
 
@@ -1083,7 +1129,7 @@ What remains is the write-up, and optionally the experiments that make the claim
 
 ## 13. Next steps, in order
 
-1. **Write the report** from sections 3, 5 and 9.9–9.13. Generate every table with `packedjit report` and build charts from the same CSVs; label every number measured or derived.
+1. **Write the report** from sections 3, 5 and 9.9–9.14. Generate every table with `packedjit report` and build charts from the same CSVs; label every number measured or derived.
    Main figures:
    - the planner before and after, by row order;
    - zone skipping per row against per chunk;
@@ -1091,7 +1137,7 @@ What remains is the write-up, and optionally the experiments that make the claim
    - regret;
    - Q1 with totals indexed by group against in registers;
    - E2 with GPU memory, end to end and kernel times apart, against both DuckDB storages;
-   - **the planner's overhead** (section 9.13): planning time against kernel time saved, before and after the fix.
+   - **the planner's overhead** (sections 9.13 and 9.14): planning time against kernel time saved, before and after the fix, and the projection that was wrong.
 
    Report the failed prediction (32-bit at SF 10) and the reason.
 2. **Make the tested choices the defaults:** `split="warp"` for the planner, and the chunk zone loop (already the default). Keep `--narrow` optional: it helps when data fits in L2, little at SF 10, and slowed one Q1 configuration by 6%.
@@ -1100,7 +1146,7 @@ What remains is the write-up, and optionally the experiments that make the claim
    - A fixed-policy table: never split, always split, the planner, and the oracle. This can be computed from existing CSVs.
 4. **Optionally, fix the TPC-H-order misjudgment** (problem 25) with a finer statistic, for example min/max per 32 rows, so the planner sees within-chunk clustering. That is 32× more zone entries; a stretch item.
 5. **Tooling for a fourth run:** `inspect_gpu.sh` now extracts the cubin; Nsight needs the counter permission. The prototype benchmark needs a CUDA toolkit newer than 12.8 (unverified), or drop it (M1 is met).
-6. **Sirius and the planner overhead:** rerun `scripts/run_sirius.sh 10` on the GPU machine (branch `sirius`, sections 9.12 and 9.13). **Do this first;** the report needs its numbers. If Sirius's backend does not load, record the `fallback_reason` (WSL, `io_uring`, driver) and say so in the report; cuDF is the fallback.
+6. **Sirius:** run the check on the GPU machine (`NEXT_STEPS.md`, section 1) and commit its `sirius_load.txt` whatever it says; if it passes, run `scripts/run_sirius.sh 10`. **Do this first;** the report needs Sirius's numbers, or the recorded reason it could not run (cuDF is then the GPU baseline). The planner overhead is measured (section 9.14).
 7. **Reading still owed:** GPU-FOR and FastLanes-GPU in full; the Huang et al. slide-3 figures.
 
 ---
@@ -1122,7 +1168,7 @@ What remains is the write-up, and optionally the experiments that make the claim
 - What is the final report deadline? It decides whether step 2 of section 13 (the "when not to stage" rule) fits.
 - Does `-ccbin g++-14` fix the prototype benchmark build with CUDA 12.8 (section 8)?
 - Are Nsight Compute counters allowed on the laptop under WSL? This decides whether bytes read and the memory/compute balance can be measured, or only inferred from SASS. (On Windows the counters usually need "Allow access to the GPU performance counters to all users" in the NVIDIA Control Panel; unverified for WSL.)
-- Does Sirius load under WSL on the RTX 5070 Ti Laptop once its 727 MB backend installs (`io_uring` is enabled there)? (cuDF 26.10 did install and run.)
+- Does Sirius load under WSL on the RTX 5070 Ti Laptop, and why was it skipped in the second run (section 9.14; `io_uring` is enabled there)? (cuDF 26.10 did install and run.)
 - Was the laptop plugged in during the second run? The SF 1 suites still ran at different clocks (1065 vs. 1650 MHz).
 - Has the Great Lakes course account been requested?
 - Do teammates have code or results that are not in this repository?

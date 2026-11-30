@@ -26,20 +26,25 @@
 Timing: 5 warm-up runs, then ``repeats`` timed runs (wall clock around the
 query and the fetch of its small result), as in the proposal.
 Sirius facts are from its README and docs (github.com/sirius-db/sirius,
-read 2026-11-29 and 30) and duckdb.org/docs/2.0/core_extensions/sirius. In the
-first attempt (2026-11-30) Sirius's GPU backend did not install, so no query has
-run on Sirius yet.
+read 2026-11-29 and 30) and duckdb.org/docs/2.0/core_extensions/sirius. No query
+has run on Sirius yet: its GPU backend did not install in the first attempt, and
+the second run (both 2026-11-30) skipped it.
 
-``python -m packedjit.baselines`` installs and loads Sirius and prints its status.
+``python -m packedjit.baselines [workdir]`` installs and loads Sirius, prints its
+status and saves everything printed to ``<workdir>/sirius_load.txt`` (default
+workdir: ``results/sirius-check-<time>``), also if it crashes or is interrupted.
 """
 
 from __future__ import annotations
 
 import operator
 import os
+import platform
 import shutil
+import signal
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -61,11 +66,14 @@ FIELDS = ["query", "system", "data_order", "detail", "rows", "run_ms_min", "run_
 # much for a 12 GB laptop GPU under WSL. Keys from docs/super-sirius/configuration.md.
 SIRIUS_GPU_FRACTION = float(os.environ.get("PACKEDJIT_SIRIUS_GPU_FRACTION", "0.8"))
 SIRIUS_HOST_BYTES = os.environ.get("PACKEDJIT_SIRIUS_HOST_BYTES", "4Gi")
-# ``LOAD sirius`` downloads the GPU backend (sirius_cuda13: 727 MB) on first use,
-# and DuckDB's default HTTP timeout is 30 s; its Sirius page advises 900 s. The
-# setting is per session, and the loader installs through the database instance,
-# so it is set for both.
-SIRIUS_HTTP_TIMEOUT = int(os.environ.get("PACKEDJIT_SIRIUS_HTTP_TIMEOUT", "900"))
+# ``LOAD sirius`` downloads the GPU backend (sirius_cuda13: 727 MB) on first use.
+# httpfs must be loaded first: without it DuckDB 2.0.1 downloads through its
+# built-in HTTP client, which rejects any response over 100 MiB. With httpfs,
+# http_timeout limits how long a transfer may stall (below 1 KB/s), not its total
+# time, so a long one only delays the error (4 tries on each of 2 servers). It is
+# per session and the loader installs through the database instance, so it is set
+# for both. Measured in PROJECT_CONTEXT.md section 9.14.
+SIRIUS_HTTP_TIMEOUT = int(os.environ.get("PACKEDJIT_SIRIUS_HTTP_TIMEOUT", "60"))
 SIRIUS_SETUP = ["install httpfs", "load httpfs",  # tests replace this to run without Sirius
                 f"set global http_timeout = {SIRIUS_HTTP_TIMEOUT}",
                 f"set session http_timeout = {SIRIUS_HTTP_TIMEOUT}",
@@ -279,6 +287,91 @@ def check_sirius(workdir: str | Path) -> int:
         print(f"{key}: {value}")
     print(f"Sirius GPU backend loaded in {time.perf_counter() - start:.0f} s", flush=True)
     return 0
+
+
+def _installed_extensions() -> list[str]:
+    """DuckDB extension files on disk, with sizes: did the backend download?"""
+    root = Path.home() / ".duckdb" / "extensions"
+    files = sorted(f for f in root.glob("**/*.duckdb_extension*") if f.is_file() and f.suffix != ".info")
+    return [f"  {f.relative_to(root)} {f.stat().st_size} bytes" for f in files] or ["  none"]
+
+
+def _machine_facts() -> list[str]:
+    """What Sirius needs from the machine: driver libraries, memory, kernel, disk."""
+    lines = [f"python {sys.version.split()[0]}, DuckDB {duckdb.__version__}, {platform.platform()}, "
+             f"libc {' '.join(platform.libc_ver())}"]
+    for cmd, keep in ((["nvidia-smi", "--query-gpu=name,driver_version,memory.total,memory.used", "--format=csv"],
+                       None), (["ldconfig", "-p"], ("libcuda.so.1", "libnvidia-ml.so.1")), (["free", "-m"], None)):
+        try:
+            done = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            out = (done.stdout + done.stderr).splitlines()
+        except (OSError, subprocess.SubprocessError) as err:
+            out = [f"not available ({err.__class__.__name__})"] if keep is None else []
+        if keep:
+            out = [line.strip() for line in out if any(k in line for k in keep)] or [f"{', '.join(keep)}: not listed"]
+        lines += [f"{cmd[0]}:"] + [f"  {line}" for line in out]
+    uring = Path("/proc/sys/kernel/io_uring_disabled")
+    lines.append(f"kernel.io_uring_disabled: {uring.read_text().strip() if uring.exists() else 'not present'}")
+    lines.append(f"free disk: {shutil.disk_usage(Path.home()).free / 2**30:.0f} GiB")
+    return lines
+
+
+def check_sirius_logged(workdir: str | Path, log: str | Path | None = None, cmd: list[str] | None = None) -> int:
+    """Run check_sirius in a child process and save everything it prints.
+
+    Sirius reports from C++ on stderr and can crash the process, so the child's
+    raw output is copied to the screen and to ``log`` line by line, between
+    facts about the machine and the outcome. Ctrl-C is recorded too. The home
+    directory is written as ``~``. Returns the child's exit code, 1 if it
+    crashed, 130 if interrupted.
+    """
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    log = Path(log) if log else workdir / "sirius_load.txt"
+    cmd = cmd or [sys.executable, "-u", "-X", "faulthandler", "-m", "packedjit.baselines", "--child", str(workdir)]
+    home = str(Path.home())
+    with log.open("w") as f:
+        def say(line):
+            line = line.rstrip("\n")
+            line = line.replace(home, "~") if len(home) > 1 else line
+            print(line, flush=True)
+            f.write(line + "\n")
+            f.flush()
+
+        say(f"== Sirius check, {time.strftime('%Y-%m-%d %H:%M:%S')}")
+        for line in _machine_facts() + ["extensions before:"] + _installed_extensions() + ["== output"]:
+            say(line)
+        start = time.perf_counter()
+        child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        try:
+            for line in child.stdout:
+                say(line)
+            code = child.wait()
+            if code == 0:
+                outcome = "the check passed"
+            elif code < 0:
+                outcome, code = f"the check crashed (killed by signal {-code}: {_signal_name(-code)})", 1
+            else:
+                outcome = f"the check failed (exit code {code})"
+        except KeyboardInterrupt:
+            child.kill()
+            child.wait()
+            outcome, code = "interrupted with Ctrl-C", 130
+        finally:
+            child.stdout.close()
+        say("== outcome")
+        say(f"{outcome} after {time.perf_counter() - start:.0f} s")
+        for line in ["extensions after:"] + _installed_extensions():
+            say(line)
+    print(f"saved in {log}", flush=True)
+    return code
+
+
+def _signal_name(number: int) -> str:
+    try:
+        return signal.Signals(number).name
+    except ValueError:
+        return "unknown"
 
 
 def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
@@ -526,6 +619,8 @@ def format_table(records: list[dict]) -> str:
 
 
 if __name__ == "__main__":
-    import sys
-
-    raise SystemExit(check_sirius(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="packedjit-sirius-")))
+    args = sys.argv[1:]
+    if args[:1] == ["--child"]:
+        raise SystemExit(check_sirius(args[1]))
+    raise SystemExit(check_sirius_logged(args[0] if args else time.strftime("results/sirius-check-%Y%m%d-%H%M%S"),
+                                         args[1] if len(args) > 1 else None))
