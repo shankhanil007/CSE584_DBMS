@@ -1,0 +1,20 @@
+moment,timestamp,pstate,sm_clock,mem_clock,temperature,power
+before warm-up,2026/11/29 22:23:25.790, P4, 1650 MHz, 9001 MHz, 54, 14.62 W
+after warm-up,2026/11/29 22:23:41.963, P4, 1530 MHz, 9001 MHz, 60, 31.73 W
+before planner tpch,2026/11/29 22:23:42.739, P4, 1530 MHz, 9001 MHz, 58, 14.67 W
+after planner tpch,2026/11/29 22:25:14.751, P4, 1665 MHz, 9001 MHz, 54, 16.34 W
+before reduce tpch,2026/11/29 22:25:14.784, P4, 1665 MHz, 9001 MHz, 54, 16.34 W
+after reduce tpch,2026/11/29 22:26:07.090, P4, 1785 MHz, 9001 MHz, 54, 17.69 W
+before planner sorted,2026/11/29 22:26:07.810, P4, 1612 MHz, 9001 MHz, 54, 14.39 W
+after planner sorted,2026/11/29 22:27:31.071, P4, 1665 MHz, 9001 MHz, 54, 16.74 W
+before reduce sorted,2026/11/29 22:27:31.107, P4, 1665 MHz, 9001 MHz, 54, 16.74 W
+after reduce sorted,2026/11/29 22:28:15.674, P4, 1665 MHz, 9001 MHz, 54, 14.60 W
+before planner shuffled,2026/11/29 22:28:16.396, P4, 1612 MHz, 9001 MHz, 54, 14.53 W
+after planner shuffled,2026/11/29 22:29:30.513, P4, 1702 MHz, 9001 MHz, 54, 14.49 W
+before reduce shuffled,2026/11/29 22:29:30.543, P4, 1702 MHz, 9001 MHz, 54, 14.69 W
+after reduce shuffled,2026/11/29 22:30:14.494, P4, 1725 MHz, 9001 MHz, 55, 20.50 W
+before levels,2026/11/29 22:30:14.531, P4, 1725 MHz, 9001 MHz, 55, 20.50 W
+before cache,2026/11/29 22:30:20.502, P4, 1702 MHz, 9001 MHz, 55, 17.18 W
+after cache,2026/11/29 22:30:30.336, P4, 1770 MHz, 9001 MHz, 54, 19.67 W
+before cudf,2026/11/29 22:30:34.499, P4, 1612 MHz, 9001 MHz, 56, 14.63 W
+after cudf,2026/11/29 22:30:56.208, P4, 2790 MHz, 14201 MHz, 62, 19.36 W

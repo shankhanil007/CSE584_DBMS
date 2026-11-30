@@ -1,0 +1,151 @@
+query,backend,data_order,mode,index,hit,compile_ms,run_ms,total_ms,signature,correct
+q6-stream,cuda,tpch,no cache,0,0,68.2115,0.1961,68.4076,a140fa35ae355e79,1
+q6-stream,cuda,tpch,no cache,1,0,54.9801,0.1249,55.105,6c66579ae6b2a24e,1
+q6-stream,cuda,tpch,no cache,2,0,58.2356,0.1425,58.3781,b45e644bc86608b2,1
+q6-stream,cuda,tpch,no cache,3,0,54.1149,0.1389,54.2538,3712c7f04d62c2f5,1
+q6-stream,cuda,tpch,no cache,4,0,59.5097,0.0872,59.5969,3411b32077628c23,1
+q6-stream,cuda,tpch,no cache,5,0,51.2355,0.1572,51.3927,0505f39cc4a06fb1,1
+q6-stream,cuda,tpch,no cache,6,0,62.3585,0.0771,62.4356,9dafb0ede69e7cf1,1
+q6-stream,cuda,tpch,no cache,7,0,51.7202,0.1018,51.822,7c7f6b6a70229711,1
+q6-stream,cuda,tpch,no cache,8,0,66.0699,0.1098,66.1797,76a16be3c5ddd67f,1
+q6-stream,cuda,tpch,no cache,9,0,63.0076,0.1472,63.1548,7cc79fb981f639cc,1
+q6-stream,cuda,tpch,no cache,10,0,64.9685,0.0865,65.0549,a539b2ac33b36087,1
+q6-stream,cuda,tpch,no cache,11,0,58.6205,0.1026,58.7231,a15a8f0bc1d891cc,1
+q6-stream,cuda,tpch,no cache,12,0,54.1036,0.1031,54.2067,785b137875bee7a9,1
+q6-stream,cuda,tpch,no cache,13,0,54.1295,0.1222,54.2517,b0f7b8e0668a696d,1
+q6-stream,cuda,tpch,no cache,14,0,63.2238,0.1291,63.3529,881b3c6cd951178f,1
+q6-stream,cuda,tpch,no cache,15,0,60.3864,0.1218,60.5082,27dc4b8feac60c8a,1
+q6-stream,cuda,tpch,no cache,16,0,54.965,0.073,55.038,cdd6bb0d3a583b40,1
+q6-stream,cuda,tpch,no cache,17,0,60.5749,0.0937,60.6686,5416a6d28bbb8cec,1
+q6-stream,cuda,tpch,no cache,18,0,55.4814,0.0974,55.5788,cc47e6fae9569fcb,1
+q6-stream,cuda,tpch,no cache,19,0,55.2356,0.0959,55.3315,8634fad00ebfeff5,1
+q6-stream,cuda,tpch,no cache,20,0,57.708,0.081,57.789,050e39901bb92e9f,1
+q6-stream,cuda,tpch,no cache,21,0,59.5243,0.0684,59.5927,1d5c2a476c4ebc53,1
+q6-stream,cuda,tpch,no cache,22,0,57.1787,0.1304,57.3091,66d1cd111aa2bf65,1
+q6-stream,cuda,tpch,no cache,23,0,62.3735,0.0726,62.446,8737056616540432,1
+q6-stream,cuda,tpch,no cache,24,0,53.2112,0.1216,53.3328,5c2769a0f38db817,1
+q6-stream,cuda,tpch,no cache,25,0,54.2138,0.1188,54.3325,4414b60e110c8d35,1
+q6-stream,cuda,tpch,no cache,26,0,55.5871,0.0727,55.6598,e01bfd4cd3e5db2f,1
+q6-stream,cuda,tpch,no cache,27,0,55.785,0.1184,55.9034,7c7f6b6a70229711,1
+q6-stream,cuda,tpch,no cache,28,0,60.5637,0.0844,60.648,577dcc127e71fa99,1
+q6-stream,cuda,tpch,no cache,29,0,52.9924,0.074,53.0663,f6cdde37ab2fd8c3,1
+q6-stream,cuda,tpch,no cache,30,0,58.1744,0.0978,58.2722,fa5a4cb50b7c7bd0,1
+q6-stream,cuda,tpch,no cache,31,0,55.1308,0.1095,55.2402,8bc90bfc63ea44d8,1
+q6-stream,cuda,tpch,no cache,32,0,55.2107,0.0989,55.3096,317075bd109c7f9a,1
+q6-stream,cuda,tpch,no cache,33,0,52.9227,0.0957,53.0184,15da9204e7f15691,1
+q6-stream,cuda,tpch,no cache,34,0,53.4819,0.0953,53.5772,f76649afa3afabcb,1
+q6-stream,cuda,tpch,no cache,35,0,53.7355,0.1036,53.8391,e61003462dca00bf,1
+q6-stream,cuda,tpch,no cache,36,0,58.2452,0.1308,58.376,a9ed54af8489a8d0,1
+q6-stream,cuda,tpch,no cache,37,0,63.3004,0.0783,63.3787,f06e96014924e6c2,1
+q6-stream,cuda,tpch,no cache,38,0,53.0849,0.1285,53.2134,1add1e75418194e7,1
+q6-stream,cuda,tpch,no cache,39,0,68.7849,0.1375,68.9224,33d748d7783c274b,1
+q6-stream,cuda,tpch,no cache,40,0,58.8545,0.098,58.9525,3d6d253de5c44509,1
+q6-stream,cuda,tpch,no cache,41,0,63.9526,0.0981,64.0507,26538b7b0c1018d8,1
+q6-stream,cuda,tpch,no cache,42,0,54.7755,0.1403,54.9158,0ad766a5ed1a987a,1
+q6-stream,cuda,tpch,no cache,43,0,57.6095,0.0706,57.68,e8308120f1033281,1
+q6-stream,cuda,tpch,no cache,44,0,58.934,0.161,59.095,86c352885e91f3df,1
+q6-stream,cuda,tpch,no cache,45,0,60.1193,0.07,60.1893,db0f4f074bf25601,1
+q6-stream,cuda,tpch,no cache,46,0,58.9559,0.0791,59.0351,82baf94e6f42c986,1
+q6-stream,cuda,tpch,no cache,47,0,63.7872,0.0668,63.854,d44f99ee09d95f94,1
+q6-stream,cuda,tpch,no cache,48,0,55.0758,0.1418,55.2176,6abbccae8f0c8068,1
+q6-stream,cuda,tpch,no cache,49,0,58.2824,0.1134,58.3958,51978801c8d0926c,1
+q6-stream,cuda,tpch,cache,0,0,57.0288,0.1267,57.1555,a140fa35ae355e79,1
+q6-stream,cuda,tpch,cache,1,0,51.3456,0.0687,51.4144,6c66579ae6b2a24e,1
+q6-stream,cuda,tpch,cache,2,0,55.8591,0.1348,55.9939,b45e644bc86608b2,1
+q6-stream,cuda,tpch,cache,3,0,63.6642,0.1149,63.7791,3712c7f04d62c2f5,1
+q6-stream,cuda,tpch,cache,4,0,62.9145,0.1421,63.0566,3411b32077628c23,1
+q6-stream,cuda,tpch,cache,5,0,62.2924,0.0929,62.3853,0505f39cc4a06fb1,1
+q6-stream,cuda,tpch,cache,6,0,54.3491,0.0756,54.4246,9dafb0ede69e7cf1,1
+q6-stream,cuda,tpch,cache,7,0,55.1338,0.1158,55.2496,7c7f6b6a70229711,1
+q6-stream,cuda,tpch,cache,8,0,61.3251,0.1354,61.4604,76a16be3c5ddd67f,1
+q6-stream,cuda,tpch,cache,9,0,60.1731,0.0711,60.2441,7cc79fb981f639cc,1
+q6-stream,cuda,tpch,cache,10,0,55.8612,0.0723,55.9335,a539b2ac33b36087,1
+q6-stream,cuda,tpch,cache,11,0,50.812,0.0984,50.9104,a15a8f0bc1d891cc,1
+q6-stream,cuda,tpch,cache,12,0,53.6784,0.1202,53.7986,785b137875bee7a9,1
+q6-stream,cuda,tpch,cache,13,0,63.5215,0.0688,63.5903,b0f7b8e0668a696d,1
+q6-stream,cuda,tpch,cache,14,0,62.3225,0.1278,62.4503,881b3c6cd951178f,1
+q6-stream,cuda,tpch,cache,15,0,60.7985,0.1277,60.9262,27dc4b8feac60c8a,1
+q6-stream,cuda,tpch,cache,16,0,61.9435,0.1297,62.0733,cdd6bb0d3a583b40,1
+q6-stream,cuda,tpch,cache,17,0,67.9204,0.0962,68.0167,5416a6d28bbb8cec,1
+q6-stream,cuda,tpch,cache,18,0,59.8112,0.1311,59.9424,cc47e6fae9569fcb,1
+q6-stream,cuda,tpch,cache,19,0,61.1841,0.1292,61.3132,8634fad00ebfeff5,1
+q6-stream,cuda,tpch,cache,20,0,62.7826,0.0854,62.868,050e39901bb92e9f,1
+q6-stream,cuda,tpch,cache,21,0,63.1873,0.1366,63.3239,1d5c2a476c4ebc53,1
+q6-stream,cuda,tpch,cache,22,0,56.7052,0.0827,56.7879,66d1cd111aa2bf65,1
+q6-stream,cuda,tpch,cache,23,0,54.107,0.1316,54.2387,8737056616540432,1
+q6-stream,cuda,tpch,cache,24,0,61.5279,0.1293,61.6572,5c2769a0f38db817,1
+q6-stream,cuda,tpch,cache,25,0,61.058,0.0999,61.1579,4414b60e110c8d35,1
+q6-stream,cuda,tpch,cache,26,0,52.5245,0.0987,52.6232,e01bfd4cd3e5db2f,1
+q6-stream,cuda,tpch,cache,27,1,0.0,0.0804,0.0804,7c7f6b6a70229711,1
+q6-stream,cuda,tpch,cache,28,0,53.0423,0.0672,53.1095,577dcc127e71fa99,1
+q6-stream,cuda,tpch,cache,29,0,54.6689,0.1267,54.7956,f6cdde37ab2fd8c3,1
+q6-stream,cuda,tpch,cache,30,0,56.0254,0.184,56.2095,fa5a4cb50b7c7bd0,1
+q6-stream,cuda,tpch,cache,31,0,55.3132,0.0951,55.4083,8bc90bfc63ea44d8,1
+q6-stream,cuda,tpch,cache,32,0,52.8256,0.1219,52.9475,317075bd109c7f9a,1
+q6-stream,cuda,tpch,cache,33,0,56.2633,0.1244,56.3877,15da9204e7f15691,1
+q6-stream,cuda,tpch,cache,34,0,51.32,0.1165,51.4366,f76649afa3afabcb,1
+q6-stream,cuda,tpch,cache,35,0,51.367,0.2515,51.6184,e61003462dca00bf,1
+q6-stream,cuda,tpch,cache,36,0,56.3344,0.1093,56.4437,a9ed54af8489a8d0,1
+q6-stream,cuda,tpch,cache,37,0,52.6373,0.1241,52.7614,f06e96014924e6c2,1
+q6-stream,cuda,tpch,cache,38,0,56.9549,0.0688,57.0237,1add1e75418194e7,1
+q6-stream,cuda,tpch,cache,39,0,55.1735,0.1232,55.2966,33d748d7783c274b,1
+q6-stream,cuda,tpch,cache,40,0,56.6018,0.1296,56.7313,3d6d253de5c44509,1
+q6-stream,cuda,tpch,cache,41,0,54.0436,0.1252,54.1688,26538b7b0c1018d8,1
+q6-stream,cuda,tpch,cache,42,0,53.3019,0.1269,53.4288,0ad766a5ed1a987a,1
+q6-stream,cuda,tpch,cache,43,0,54.4605,0.1385,54.599,e8308120f1033281,1
+q6-stream,cuda,tpch,cache,44,0,53.4608,0.0756,53.5364,86c352885e91f3df,1
+q6-stream,cuda,tpch,cache,45,0,54.3514,0.0861,54.4376,db0f4f074bf25601,1
+q6-stream,cuda,tpch,cache,46,0,52.5082,0.0892,52.5974,82baf94e6f42c986,1
+q6-stream,cuda,tpch,cache,47,0,55.4873,0.0672,55.5545,d44f99ee09d95f94,1
+q6-stream,cuda,tpch,cache,48,0,52.1553,0.2013,52.3566,6abbccae8f0c8068,1
+q6-stream,cuda,tpch,cache,49,0,56.1369,0.0685,56.2054,51978801c8d0926c,1
+q6-stream,cuda,tpch,cache + const args,0,0,46.6377,0.1385,46.7762,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,1,1,0.0,0.0838,0.0838,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,2,1,0.0,0.0783,0.0783,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,3,1,0.0,0.0836,0.0836,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,4,1,0.0,0.0806,0.0806,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,5,1,0.0,0.0799,0.0799,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,6,1,0.0,0.0792,0.0792,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,7,1,0.0,0.0807,0.0807,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,8,1,0.0,0.0763,0.0763,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,9,1,0.0,0.0762,0.0762,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,10,1,0.0,0.077,0.077,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,11,1,0.0,0.0822,0.0822,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,12,1,0.0,0.0804,0.0804,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,13,1,0.0,0.1132,0.1132,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,14,1,0.0,0.0884,0.0884,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,15,1,0.0,0.0793,0.0793,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,16,1,0.0,0.0748,0.0748,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,17,1,0.0,0.0777,0.0777,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,18,1,0.0,0.0786,0.0786,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,19,1,0.0,0.0782,0.0782,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,20,1,0.0,0.0777,0.0777,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,21,1,0.0,0.082,0.082,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,22,1,0.0,0.0771,0.0771,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,23,1,0.0,0.0779,0.0779,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,24,1,0.0,0.0742,0.0742,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,25,1,0.0,0.0733,0.0733,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,26,1,0.0,0.0793,0.0793,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,27,1,0.0,0.0815,0.0815,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,28,1,0.0,0.0735,0.0735,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,29,1,0.0,0.0747,0.0747,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,30,1,0.0,0.0778,0.0778,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,31,1,0.0,0.0756,0.0756,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,32,1,0.0,0.0739,0.0739,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,33,1,0.0,0.0813,0.0813,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,34,1,0.0,0.0775,0.0775,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,35,1,0.0,0.0749,0.0749,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,36,1,0.0,0.0769,0.0769,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,37,1,0.0,0.0771,0.0771,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,38,1,0.0,0.1237,0.1237,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,39,1,0.0,0.0795,0.0795,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,40,1,0.0,0.0784,0.0784,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,41,1,0.0,0.0739,0.0739,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,42,1,0.0,0.076,0.076,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,43,1,0.0,0.0781,0.0781,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,44,1,0.0,0.0766,0.0766,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,45,1,0.0,0.1035,0.1035,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,46,1,0.0,0.081,0.081,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,47,1,0.0,0.0794,0.0794,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,48,1,0.0,0.0794,0.0794,5b47d4a37e8e33d2,1
+q6-stream,cuda,tpch,cache + const args,49,1,0.0,0.0757,0.0757,5b47d4a37e8e33d2,1

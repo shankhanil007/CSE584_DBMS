@@ -1,0 +1,20 @@
+lineitem: 6,001,215 rows in shuffled:42 order, level C, layout uniform
+order: warp
+stage 1: l_shipdate in [8766, 9130]  est. pass 14.45%  12 bits  test 1  warps reaching 100%
+stage 2: l_discount in [5, 7]  est. pass 27.27%  4 bits  test 2  warps reaching 99%
+stage 3: l_quantity in [-inf, 23]  est. pass 46.00%  6 bits  test 3  warps reaching 73%
+model: 12.81 filter bits/row per thread, 20.35 per warp
+
+stage  column             est. pass   actual   rows tested   rows passed
+1      l_shipdate            14.45%   15.15%     6,001,215       909,455
+2      l_discount            27.27%   27.29%       909,455       248,078
+3      l_quantity            46.00%   45.97%       248,078       114,160
+
+what each kernel reads (late unpacking of other columns, block skip), counted exactly:
+plan          stage order                                  vals/row bits/row thread bits/row warp chunks skipped
+off (naive)   all columns, then filter                         4.00           46.00         46.00        0/5,861
+sql           l_shipdate > l_discount > l_quantity             1.21           13.31         31.43        0/5,861
+selectivity   l_shipdate > l_discount > l_quantity             1.21           13.31         31.43        0/5,861
+rank          l_discount > l_quantity > l_shipdate             1.42            7.60         32.84        0/5,861
+warp          l_shipdate > l_discount > l_quantity             1.21           13.31         31.43        0/5,861
+warp, grouped l_discount + l_quantity + l_shipdate             3.02           22.46         33.01        0/5,861

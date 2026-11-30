@@ -1,0 +1,8 @@
+values unpacked per column (counted by the kernel):
+  l_shipdate           6,001,215  (1.0000 per row)
+  l_discount             909,455  (0.1515 per row)
+  l_quantity             248,078  (0.0413 per row)
+  l_extendedprice        114,160  (0.0190 per row)
+matches DuckDB
+revenue
+123141078.2283

@@ -1,0 +1,36 @@
+data: 6,001,215 rows in tpch order; suite cudf
+query           system  detail                                  run ms      MiB  ok
+-----------------------------------------------------------------------------------
+q6              cudf    cudf 26.10.02                           17.496    91.57  yes
+q1              cudf    cudf 26.10.02                           59.561   160.25  yes
+q6v_1f_1pct     cudf    cudf 26.10.02                           10.269    68.68  yes
+q6v_1f_5pct     cudf    cudf 26.10.02                           10.948    68.68  yes
+q6v_1f_10pct    cudf    cudf 26.10.02                           10.736    68.68  yes
+q6v_1f_25pct    cudf    cudf 26.10.02                           11.201    68.68  yes
+q6v_1f_50pct    cudf    cudf 26.10.02                           11.763    68.68  yes
+q6v_1f_90pct    cudf    cudf 26.10.02                           12.101    45.79  yes
+q6v_2f_1pct     cudf    cudf 26.10.02                           13.426    91.57  yes
+q6v_2f_5pct     cudf    cudf 26.10.02                           15.695    68.68  yes
+q6v_2f_10pct    cudf    cudf 26.10.02                           15.015    91.57  yes
+q6v_2f_25pct    cudf    cudf 26.10.02                           15.706    91.57  yes
+q6v_2f_50pct    cudf    cudf 26.10.02                           14.894    68.68  yes
+q6v_2f_90pct    cudf    cudf 26.10.02                           15.397    91.57  yes
+q6v_3f_1pct     cudf    cudf 26.10.02                           16.749   114.46  yes
+q6v_3f_5pct     cudf    cudf 26.10.02                           21.849   114.46  yes
+q6v_3f_10pct    cudf    cudf 26.10.02                           19.055    91.57  yes
+q6v_3f_25pct    cudf    cudf 26.10.02                           20.758   114.46  yes
+q6v_3f_50pct    cudf    cudf 26.10.02                           16.953   114.46  yes
+q6v_3f_90pct    cudf    cudf 26.10.02                           19.732    91.57  yes
+q6v_4f_1pct     cudf    cudf 26.10.02                           20.520   114.46  yes
+q6v_4f_5pct     cudf    cudf 26.10.02                           24.483   114.46  yes
+q6v_4f_10pct    cudf    cudf 26.10.02                           22.300   114.46  yes
+q6v_4f_25pct    cudf    cudf 26.10.02                           20.689   137.36  yes
+q6v_4f_50pct    cudf    cudf 26.10.02                           19.663   137.36  yes
+q6v_4f_90pct    cudf    cudf 26.10.02                           21.012   114.46  yes
+q6v_5f_1pct     cudf    cudf 26.10.02                           22.109   137.36  yes
+q6v_5f_5pct     cudf    cudf 26.10.02                           23.865   137.36  yes
+q6v_5f_10pct    cudf    cudf 26.10.02                           21.646   137.36  yes
+q6v_5f_25pct    cudf    cudf 26.10.02                           24.932   137.36  yes
+q6v_5f_50pct    cudf    cudf 26.10.02                           23.951   137.36  yes
+q6v_5f_90pct    cudf    cudf 26.10.02                           24.287   137.36  yes
+wrote results/gpu-sf1-20261129-221944/cudf.csv

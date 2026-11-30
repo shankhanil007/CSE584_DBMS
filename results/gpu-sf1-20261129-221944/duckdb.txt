@@ -1,0 +1,36 @@
+data: 6,001,215 rows in tpch order; suite duckdb
+query           system  detail                                  run ms      MiB  ok
+-----------------------------------------------------------------------------------
+q6              duckdb  24 threads, 945.0 MiB in memory          2.552           yes
+q1              duckdb  24 threads, 945.0 MiB in memory         11.865           yes
+q6v_1f_1pct     duckdb  24 threads, 945.0 MiB in memory          1.353           yes
+q6v_1f_5pct     duckdb  24 threads, 945.0 MiB in memory          1.460           yes
+q6v_1f_10pct    duckdb  24 threads, 945.0 MiB in memory          1.596           yes
+q6v_1f_25pct    duckdb  24 threads, 945.0 MiB in memory          2.454           yes
+q6v_1f_50pct    duckdb  24 threads, 945.0 MiB in memory          2.512           yes
+q6v_1f_90pct    duckdb  24 threads, 945.0 MiB in memory          2.017           yes
+q6v_2f_1pct     duckdb  24 threads, 945.0 MiB in memory          1.872           yes
+q6v_2f_5pct     duckdb  24 threads, 945.0 MiB in memory          2.008           yes
+q6v_2f_10pct    duckdb  24 threads, 945.0 MiB in memory          2.947           yes
+q6v_2f_25pct    duckdb  24 threads, 945.0 MiB in memory          2.894           yes
+q6v_2f_50pct    duckdb  24 threads, 945.0 MiB in memory          2.738           yes
+q6v_2f_90pct    duckdb  24 threads, 945.0 MiB in memory          2.646           yes
+q6v_3f_1pct     duckdb  24 threads, 945.0 MiB in memory          2.343           yes
+q6v_3f_5pct     duckdb  24 threads, 945.0 MiB in memory          3.097           yes
+q6v_3f_10pct    duckdb  24 threads, 945.0 MiB in memory          3.335           yes
+q6v_3f_25pct    duckdb  24 threads, 945.0 MiB in memory          3.765           yes
+q6v_3f_50pct    duckdb  24 threads, 945.0 MiB in memory          3.700           yes
+q6v_3f_90pct    duckdb  24 threads, 945.0 MiB in memory          2.644           yes
+q6v_4f_1pct     duckdb  24 threads, 945.0 MiB in memory          3.138           yes
+q6v_4f_5pct     duckdb  24 threads, 945.0 MiB in memory          3.754           yes
+q6v_4f_10pct    duckdb  24 threads, 945.0 MiB in memory          4.059           yes
+q6v_4f_25pct    duckdb  24 threads, 945.0 MiB in memory          4.857           yes
+q6v_4f_50pct    duckdb  24 threads, 945.0 MiB in memory          4.841           yes
+q6v_4f_90pct    duckdb  24 threads, 945.0 MiB in memory          3.143           yes
+q6v_5f_1pct     duckdb  24 threads, 945.0 MiB in memory          3.399           yes
+q6v_5f_5pct     duckdb  24 threads, 945.0 MiB in memory          4.364           yes
+q6v_5f_10pct    duckdb  24 threads, 945.0 MiB in memory          4.707           yes
+q6v_5f_25pct    duckdb  24 threads, 945.0 MiB in memory          4.740           yes
+q6v_5f_50pct    duckdb  24 threads, 945.0 MiB in memory          4.349           yes
+q6v_5f_90pct    duckdb  24 threads, 945.0 MiB in memory          3.209           yes
+wrote results/gpu-sf1-20261129-221944/duckdb.csv
