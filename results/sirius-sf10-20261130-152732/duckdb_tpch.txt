@@ -1,0 +1,68 @@
+data: 59,986,052 rows in tpch order; suite duckdb
+query           system      detail                                                  run ms      MiB  ok
+-------------------------------------------------------------------------------------------------------
+q6              duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac      9.779           yes
+q1              duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     34.697           yes
+q6v_1f_1pct     duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac      6.769           yes
+q6v_1f_5pct     duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac      6.989           yes
+q6v_1f_10pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac      6.983           yes
+q6v_1f_25pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac      7.545           yes
+q6v_1f_50pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac      7.705           yes
+q6v_1f_90pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac      6.696           yes
+q6v_2f_1pct     duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     15.154           yes
+q6v_2f_5pct     duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac      8.047           yes
+q6v_2f_10pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac      9.482           yes
+q6v_2f_25pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     10.684           yes
+q6v_2f_50pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac      8.104           yes
+q6v_2f_90pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     10.106           yes
+q6v_3f_1pct     duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     11.424           yes
+q6v_3f_5pct     duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     11.548           yes
+q6v_3f_10pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     11.103           yes
+q6v_3f_25pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     14.010           yes
+q6v_3f_50pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     13.539           yes
+q6v_3f_90pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac      8.957           yes
+q6v_4f_1pct     duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     13.305           yes
+q6v_4f_5pct     duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     14.477           yes
+q6v_4f_10pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     14.388           yes
+q6v_4f_25pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     17.975           yes
+q6v_4f_50pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     19.149           yes
+q6v_4f_90pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     14.588           yes
+q6v_5f_1pct     duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     15.684           yes
+q6v_5f_5pct     duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     16.280           yes
+q6v_5f_10pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     18.030           yes
+q6v_5f_25pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     18.471           yes
+q6v_5f_50pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     18.907           yes
+q6v_5f_90pct    duckdb-file DuckDB 2.0.1, 24 threads, checkpointed file, BitPac     14.664           yes
+q6              duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     15.007           yes
+q1              duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     87.659           yes
+q6v_1f_1pct     duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1      7.856           yes
+q6v_1f_5pct     duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     10.110           yes
+q6v_1f_10pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     10.872           yes
+q6v_1f_25pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     18.537           yes
+q6v_1f_50pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     18.453           yes
+q6v_1f_90pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     12.778           yes
+q6v_2f_1pct     duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     12.236           yes
+q6v_2f_5pct     duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     13.398           yes
+q6v_2f_10pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     23.427           yes
+q6v_2f_25pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     21.291           yes
+q6v_2f_50pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     18.735           yes
+q6v_2f_90pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     19.068           yes
+q6v_3f_1pct     duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     17.278           yes
+q6v_3f_5pct     duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     23.572           yes
+q6v_3f_10pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     24.110           yes
+q6v_3f_25pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     27.668           yes
+q6v_3f_50pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     27.855           yes
+q6v_3f_90pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     18.670           yes
+q6v_4f_1pct     duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     21.265           yes
+q6v_4f_5pct     duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     25.387           yes
+q6v_4f_10pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     27.454           yes
+q6v_4f_25pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     34.854           yes
+q6v_4f_50pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     34.389           yes
+q6v_4f_90pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     22.453           yes
+q6v_5f_1pct     duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     25.259           yes
+q6v_5f_5pct     duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     31.685           yes
+q6v_5f_10pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     33.593           yes
+q6v_5f_25pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     34.314           yes
+q6v_5f_50pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     28.868           yes
+q6v_5f_90pct    duckdb      DuckDB 2.0.1, 24 threads, in memory, Uncompressed 1     22.614           yes
+wrote results/sirius-sf10-20261130-152732/duckdb_tpch.csv

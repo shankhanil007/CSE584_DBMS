@@ -1,0 +1,1 @@
+SKIP_SIRIUS=1: Sirius not installed and not timed
