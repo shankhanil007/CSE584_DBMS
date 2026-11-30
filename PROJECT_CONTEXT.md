@@ -1,6 +1,6 @@
 # Project context: Encoding-aware GPU kernels for bit-packed columns
 
-**Read this file first.** It is the single, complete briefing for anyone (a person or an AI assistant) picking up this project. It was written on 2026-11-29 (updated the same evening with the first GPU run, section 9.8; the second GPU run at SF 1 and SF 10, section 9.9; and the code changes made in response, with their evidence and predictions, section 9.10; status in section 12) and supersedes [HANDOFF.md](HANDOFF.md), which is the older October 2026 plan and is kept for history. Where the two differ, this file wins.
+**Read this file first.** It is the single, complete briefing for anyone (a person or an AI assistant) picking up this project. It was written on 2026-11-29 (updated the same evening with the first GPU run, section 9.8; the second GPU run at SF 1 and SF 10, section 9.9; and the code changes made in response, with their evidence and predictions, section 9.10; the third GPU run that tested them, section 9.11; status in section 12) and supersedes [HANDOFF.md](HANDOFF.md), which is the older October 2026 plan and is kept for history. Where the two differ, this file wins.
 
 Contents:
 
@@ -440,7 +440,7 @@ How the prototype planner works:
 
 ## 9. All results so far
 
-Every number here is labeled **measured** (from a recorded output) or **derived** (calculated from measured numbers). Sections 9.1–9.6 are the midterm numbers; 9.7 is from `packedjit` on the CPU on 2026-11-29 and reproduces them; **9.8 is the first GPU run** (same day, dominated by the old atomics); **9.9 is the second GPU run (SF 1 and SF 10, block reduction) and holds the current GPU results.**
+Every number here is labeled **measured** (from a recorded output) or **derived** (calculated from measured numbers). Sections 9.1–9.6 are the midterm numbers; 9.7 is from `packedjit` on the CPU on 2026-11-29 and reproduces them; **9.8 is the first GPU run** (same day, dominated by the old atomics); **9.9 is the second GPU run (SF 1 and SF 10, block reduction)**; 9.10 the changes made in response, with predictions; **9.11 the third GPU run, which holds the current GPU results.**
 
 ### 9.1 Catalog and compression, TPC-H SF 1, 6,001,215 rows (measured, `output_planner.txt`)
 
@@ -800,12 +800,103 @@ The nine kernels: Q6 at P, A and C; C `--narrow`; staged; grouped; grouped `--na
 
 **7. A test-harness crash, found and fixed.** With the new tests, the full suite aborted in the twin. The cause: on macOS each loaded library with `__thread` variables takes one of 512 pthread keys. Reproduced with 600 trivial libraries, which abort between the 500th and the 600th. The twin now passes `blockIdx` and `threadIdx` to the kernel as hidden parameters. A stress check of 650 kernels in one process passed. The GPU path never used the twin.
 
-**What the next GPU run must show (each is falsifiable):**
+**What the next GPU run must show (each is falsifiable; outcomes in section 9.11):**
 1. `C+enc+late+plan:warp+merge+zone+split:warp` is not slower than `C/uniform` on TPC-H and shuffled order, and its regret is ≤ 1.05 there. If not, the threshold or the grouping is wrong.
 2. With the chunk loop, `+zone` is never meaningfully slower than the same config without it. The old per-row check is `+zone:row`, the exact all-rules kernel of both runs.
 3. `+narrow` speeds up packed kernels and not plain ones. Nsight shows packed Q6 nearer the compute limit than the memory limit. If packed kernels turn out memory-bound, the premise of 2 is wrong and the speedup should be small.
 4. Q1 `acc=switch` is faster than `acc:index`, and `inspect_gpu.sh` shows LOCAL 0 for it.
 5. E2: times for DuckDB, and for cuDF if it installs.
+
+### 9.11 Third GPU run: the changes of 9.10, SF 10 and SF 1 (measured, 2026-11-29)
+
+Run by Adithyan with `scripts/run_gpu.sh 10` (`results/gpu-sf10-20261129-212553/`, commit `ef35c9e`) and `scripts/run_gpu.sh 1` (`results/gpu-sf1-20261129-221944/`, commit `0fcf47b`). Same laptop, now with cuDF 26.10 and `g++-14` installed. All numbers are medians of 25 runs (`packedjit report <folder>` prints every table). Ratios are **derived**.
+
+**Correctness (measured).** Every record of every suite matched DuckDB: 1,674 planner runs, 864 reduce runs, levels, cache, 32 DuckDB and 32 cuDF runs, 50 random queries. The CPU suite on the GPU machine: 285 passed, 29 skipped (clang and PTX checks).
+
+**Trust (derived).**
+- The unchanged kernels ran within about 3% of the second run: naive packed, third / second run, 0.97–0.98 per row order. Comparing the two runs is valid.
+- The same configuration in two suites agrees within 1–4% on average, and within 1% for planned kernels. Single comparisons against the naive packed kernel still vary ±10–15% (10th–90th percentile 0.85–1.10), so quote geometric means, not "faster on k of 31".
+- The clock trace saw the GPU busy (utilization ≥ 50%) in only a few samples per suite: between kernels the host compiles and the GPU idles.
+
+**The five predictions of 9.10:**
+
+| # | Prediction | Outcome (SF 10) |
+|---|---|---|
+| 1 | Grouped planner not slower than naive packed on TPC-H and shuffled order, regret ≤ 1.05 | **Held on TPC-H order** (0.956 of naive, regret 1.035). **Narrowly missed on shuffled** (1.006, regret 1.067), where it matches `C+late` (0.997) as the upper-bound argument said. |
+| 2 | Zone skipping no longer slower than no zone skipping | **Held.** Sorted: `+zone` / no zone = 0.764 (gm); 18 queries faster, 2 slower by > 5%. The old per-row check in the same run: 0.993, 13 slower. |
+| 3 | `--narrow` 10–20% faster for packed kernels, not plain; packed kernels instruction-bound | **Failed at SF 10.** Packed Q6 −5% (levels suite); planner suite −0.2% to −3.5%; with the planner −1% to −2%; plain −3% to +3%. **At SF 1 it gave −8% to −13%** (planner + narrow vs planner, per row order). The premise was wrong at SF 10 (below). |
+| 4 | Q1 with totals in registers faster than `acc:index` | **Held, strongly:** 2.78 vs 17.76 ms in the same run (6.4×); vs the second run's 9.14 ms, 3.3×. LOCAL 0 not checked on the GPU (inspection failed, below). |
+| 5 | E2 times for DuckDB and cuDF | **Obtained** (below). |
+
+**The planner, before and after (time / naive packed, gm over 31 queries, SF 10):**
+
+| Configuration | TPC-H order | Sorted | Shuffled |
+|---|---|---|---|
+| All rules, as in runs 1–2 (`+zone:row`) | 1.113 | 0.961 | 1.178 |
+| All rules, chunk zone loop | 1.115 | 0.740 | 1.173 |
+| + grouped tests (`split:warp`) | **0.956** | **0.619** | **1.006** |
+| + 32-bit (`narrow`) | 0.935 | 0.612 | 0.988 |
+| `C+late` (no planner) | 0.982 | 1.004 | 1.009 |
+
+Planner regret (its configuration / best configuration of the same query):
+
+| | TPC-H | Sorted | Shuffled |
+|---|---|---|---|
+| Old planner (`+zone:row`) | 1.205 | 1.578 | 1.250 |
+| New planner (`split:warp`), against the 64-bit configurations | 1.035 | 1.017 | 1.067 |
+| New planner + narrow, against the 32-bit configurations | 1.000 | 1.007 | 1.012 |
+
+So, against the naive packed kernel, the planner went from +11% / −4% / +18% to −4% / −38% / +0.6%. The sorted-data gain comes from the chunk loop (−23% against the per-row zone check) and the grouping (a further −16%). The SF 1 run agrees: grouped planner 0.953 / 0.707 / 0.950 of naive; regret 1.009–1.011.
+
+**Where the new planner still loses (worst regret, SF 10):**
+- **TPC-H order, `q6v_2f_1pct` (1.17).** The planner's zone-map model estimated that 96% of warps reach the second filter; the exact share is 68% (problem 7: rows in TPC-H order are mildly clustered within a chunk). It therefore fused a test whose split would have won.
+- **Shuffled, `q6v_4f_90pct` and `q6v_5f_90pct` (1.22–1.23).** One test per stage beat one shared test, although nearly every warp needs every column. Not explained; the machine code was not captured (below).
+
+**Why `--narrow` did little at SF 10: packed Q6 is close to memory-bound (derived).** If the unplanned packed kernel reads all four columns, it moves 345 MB in 0.626 ms, about 551 GB/s, against 707 GB/s for the plain kernel (960 MB in 1.358 ms). It runs at about 78% of the bandwidth the plain kernel reaches, so it cannot be mainly instruction-bound. The estimate in 9.10 part 2 (an issue-rate estimate from clang PTX counts) overstated the instruction cost: ptxas optimizes further, and the GPU overlaps instructions with memory.
+
+At SF 1 the packed columns (33 MiB) fit in the 36 MiB L2 cache, memory matters less, and the same change gave −8% to −13%. Level A stays 2.7× slower than C on Q6. Its cost is dependent metadata loads and variable shifts, not bandwidth.
+
+**Q1 now benefits from packing and specialization:**
+
+| Q1, SF 10 | ms |
+|---|---|
+| Plain P | 4.15 |
+| A | 4.27 |
+| C | 2.78 |
+| C + narrow | 2.59 |
+| C, totals indexed by group (`acc:index`, the old kernel) | 17.76 |
+
+In the second run every level took 9.1–9.5 ms. The `acc:index` kernel itself varied between runs (9.1 and 17.8 ms): local-memory traffic is sensitive to cache state.
+
+**Specialization and the kernel cache (E3):**
+- C / A: 0.375 on Q6 (2.7×) and 0.652 on Q1 (1.5×).
+- All rules with grouping, A / C: 1.83 (TPC-H order), 1.49 (sorted), 1.79 (shuffled).
+- Break-even of C against A on Q6: 55 runs.
+- Cache: 50 Q6 queries took 2,852 ms with no cache and 95 ms with cache + constants as arguments (30×). The run-time cost of passing constants as arguments fell from 39% to 6% (49.7 vs 46.7 ms over 50 runs). With constant arguments the kernel checks every stage's zone map, which used to happen on every row and now happens once per chunk.
+
+**E2 baselines (SF 10, TPC-H order):**
+- DuckDB: 24 threads, in-memory table.
+- cuDF 26.10: default allocator, DataFrame operations with 64-bit arithmetic, not tuned.
+- Ours: kernel time only (columns already on the GPU, compile excluded).
+
+| | Q6 | Q1 | 31 Q6-shaped queries (gm) |
+|---|---|---|---|
+| DuckDB (CPU) | 15.7 ms | 105.1 ms | — |
+| cuDF (GPU) | 84.0 ms | 463.7 ms | 4.1× slower than DuckDB |
+| Ours, plain | 1.47 ms | 4.15 ms | 9.9× faster than DuckDB |
+| Ours, packed | 0.84 ms | 2.78 ms | 21.9× faster than DuckDB |
+| Ours, planner + narrow | 0.76 ms | — | 23.4× faster than DuckDB, 95× faster than cuDF |
+| GPU memory, Q6 / Q1 | packed 329 / 379 MiB | cuDF and plain 915 / 1,602 MiB | |
+
+Caveats for the report:
+- A cold query also pays about 50–60 ms of NVRTC compile, more than DuckDB's 15.7 ms for Q6. The kernel cache (E3) is what makes repeated queries fast.
+- cuDF runs one GPU kernel per operation and allocates intermediates without a memory pool. An RMM pool allocator and tuned expressions would make it faster, so its number is an upper bound.
+- Sirius was not tried.
+
+**What did not work in this run:**
+- **`inspect_gpu.sh` captured no machine code.** CuPy's cache files are not bare cubins (`cuobjdump`: "does not contain device code"). The script now extracts the ELF image itself. The cache files were not committed, so this run's SASS is lost.
+- **Nsight Compute was refused access to the performance counters** (`ERR_NVGPUCTRPERM`).
+- **The prototype benchmark** now builds with `g++-14`, but 6 errors remain: glibc's `mathcalls.h` (`cospi`, `sinpi`, `rsqrt` and their float versions) conflicts with CUDA 12.8's `math_functions.h`. A newer CUDA toolkit is the likely fix (unverified). M1 is already met by the generated plain and packed kernels.
 
 ---
 
@@ -849,7 +940,9 @@ Still open:
 20. **Clock logging only between suites** (**addressed**: `run_gpu.sh` now writes `gpu_trace.csv` every 0.5 s during the experiments; `packedjit report` summarises the clock while the GPU is busy). `gpu_state.csv` samples nvidia-smi when the GPU is idle, so it mostly shows power state P4. Log continuously during each suite instead (for example `nvidia-smi --query-gpu=... -lms 500` in the background) to see the clock under load.
 21. **The bit model ranks queries but not plans** (addressed for the staging decision by `--split warp`; the order search still minimises bits only). Within one query, fewer bits per warp did not mean faster (section 9.9, part 4). The planner's cost needs a term for staging; without it the planner chooses wrongly on unclustered data.
 13. **The prototype sorts rows by ship date before everything,** so its stage table is on sorted data. Per-thread counts do not depend on order; per-warp counts do. `packedjit` now covers TPC-H, sorted and shuffled order.
-22. **Packed kernels look instruction-bound** (derived from clang PTX counts and an issue-rate estimate, section 9.10 part 2; unverified on the GPU). If true, bits read is a proxy for the plain kernel's cost but not the packed kernel's: the per-row instruction count matters as much. `--narrow` targets it; Nsight's SpeedOfLight confirms or refutes it.
+22. ~~Packed kernels look instruction-bound~~ **Refuted at SF 10** (section 9.11): unplanned packed Q6 reaches about 78% of the bandwidth the plain kernel reaches, and `--narrow` saved only 1–5%. At SF 1, where the packed columns fit in L2, `--narrow` saved 8–13%. Bits read per warp stays the right first-order cost at SF 10.
+24. **The same Q6 kernel is faster in the levels suite than in the planner suite** (packed Q6: 0.626 vs 0.839 ms in the third run; 0.623 vs 0.967 in the second). Unexplained; possibly clock state, since the planner suite runs first. Compare configurations only within one suite.
+25. **The zone-map warp model misjudges TPC-H order** (problem 7) and cost one wrong grouping decision (`q6v_2f_1pct`, regret 1.17, section 9.11).
 23. **Static PTX counts are not GPU times.** clang's NVPTX output is before ptxas, and NVRTC's front end is not identical to clang's. Use them for "has local memory / has fewer 64-bit operations", never as speedups.
 14. **Cluster nodes may lack internet:** `prepare` downloads DuckDB's TPC-H extension the first time; run it on a login node first.
 
@@ -869,55 +962,48 @@ Still open:
 
 ---
 
-## 12. Status by milestone (as of 2026-11-29 night, branch `shankhanil`)
+## 12. Status by milestone (as of the third GPU run, 2026-11-29, branch `shankhanil`)
 
 | Milestone | Status | Evidence |
 |---|---|---|
-| M0 Encoder + catalog | Done | Q6 columns 2.78× smaller at SF 1; all 15 columns 3.7× smaller at SF 0.1. On the GPU at SF 10, Q6 needs 329 MiB packed vs. 915 MiB plain. Zone maps and row orders added. |
-| M1 Hand-written CUDA Q6, packed and plain | Met by `packedjit`; prototype benchmark not yet built | `packedjit` plain and packed Q6 kernels run on the GPU at SF 1 and 10 and match DuckDB. `prototype/benchmark_gpu.cu` needs `g++-14` on the laptop (GCC 15 is too new for CUDA 12.8); the runbook now uses it when installed. |
-| M2 Generator | Done | Q6, Q1, Q6 variants and random queries at levels P, A, C match DuckDB on the twin and on the RTX 5070 Ti Laptop at SF 1 and SF 10. |
-| M3 Planner, 5 rules, unpack counter, ablation | Measured twice; fixes in code, to be measured | Second run: helps on sorted data, +13% on unclustered data (9.9). Since then: grouped tests (`--split warp`), a chunk loop for rule ⑤, 32-bit packed comparisons for rule ③ (9.10). Predicted regret on TPC-H and shuffled order about 1.02 instead of 1.20. |
-| M4 NVRTC + cache, specialization, baselines | Cache and specialization measured; E2 code ready | E3: 25× less total time at SF 10, at a 39% run-time cost. Specialization: level A is 3× slower than C on Q6, break-even about 50 runs at SF 10. E2: `bench --suite duckdb` and `--suite cudf` written and tested (pandas for cuDF); not yet run on the GPU. Sirius not attempted. |
+| M0 Encoder + catalog | Done | Q6 columns 2.78× smaller at SF 1; on the GPU at SF 10, Q6 needs 329 MiB packed vs. 915 MiB plain, Q1 379 vs. 1,602 MiB. |
+| M1 Hand-written CUDA Q6, packed and plain | Met by `packedjit`; the prototype benchmark still does not build | The laptop's glibc headers conflict with CUDA 12.8 (section 9.11). |
+| M2 Generator | Done | Every query, level and configuration matches DuckDB on the twin and on the GPU at SF 1 and SF 10 (three runs). |
+| M3 Planner, 5 rules, unpack counter, ablation | **Done, with a positive result** | Against the naive packed kernel at SF 10: −4% (TPC-H order), −38% (sorted), +0.6% (shuffled); regret 1.02–1.07 (1.00–1.01 with 32-bit). Before the changes of 9.10: +11%, −4%, +18% (9.11). |
+| M4 NVRTC + cache, specialization, baselines | Done except Sirius | E3: 30× less total time over 50 queries. Specialization: C 2.7× faster than A on Q6, break-even 55 runs. E2: ours (packed) 22× faster than DuckDB with 24 threads (gm over 31 queries), and cuDF slower than DuckDB (untuned). |
 
-Against the experiments and the written proposal:
+Against the experiments: E1, E2 (without Sirius), E3, the specialization study, SF 1 and 10, planner vs. best configuration, bit-packing vs. RLE, sorted vs. shuffled, and GPU memory are all measured. Not done: Sirius, SASS and Nsight evidence (inspection failed; counters not permitted), and the stretch items.
 
-| Item | Status |
-|---|---|
-| E1, does the planner help? | Data complete for the old planner (SF 1, SF 10, three orders). The new planner (grouped tests, chunk zone loop, 32-bit) and the old kernel are both in the next run's planner suite. |
-| E2, packed vs. Sirius vs. DuckDB | DuckDB and cuDF harness ready; Sirius not wrapped. |
-| E3, kernel cache | Done (9.9, part 7). |
-| Specialization study | Done (9.9, parts 3 and 7); 32-bit mode added to the levels suite. |
-| SF 1 and SF 10 | Done; quote SF 10. |
-| Planner vs. hand-tuned settings | Regret 1.11–1.20 for the old planner (9.9 part 6); `packedjit report` computes it for every planner configuration. |
-| Bit-packing vs. RLE; sorted vs. shuffled; GPU memory | Done (9.5; 9.9). |
-| Why (compiler behaviour, memory vs. instruction limits) | Clang PTX evidence (9.10); GPU SASS and Nsight via `scripts/inspect_gpu.sh` in the next run. |
-| Stretch (skewed or stale statistics, dictionary, level B) | Not started. |
+**How close to the objectives (judgement).** The research question has a measured answer:
+- packing saves 2.2× at SF 10;
+- writing the encoding into the code saves 2.7× more on Q6;
+- time follows bits read per warp, not per thread;
+- warps erase the savings of separate filter tests on unclustered rows. A planner that decides from zone maps when to split, and checks zone maps once per chunk, matches or beats doing nothing on every row order, and wins by 38% on sorted rows.
 
-**How close to the objectives (judgement, 2026-11-29 night).**
-- The system and every experiment's harness are complete.
-- What remains: one more GPU run that measures the fixes and the baselines, then the analysis and the report.
-- The research question already has a measured answer:
-  - packing saves 2.1×;
-  - writing the encoding into the code saves 3× more;
-  - time follows bits read per warp;
-  - on unclustered data, warps erased the old planner's savings.
-- The next run decides whether the planner, told when warps erase the savings, at least matches doing nothing on unclustered data and keeps its gains on sorted data. That is the strongest claim the project could make.
+What remains is the write-up, and optionally the experiments that make the claim more general (section 13).
 
 ---
 
 ## 13. Next steps, in order
 
-1. **Third GPU run** (Adithyan; see `NEXT_STEPS.md`):
-   - `git pull`, `pip install -e '.[dev]'`, `sudo apt install g++-14`, optionally cuDF;
-   - `scripts/run_gpu.sh 10` first (the numbers that count), then `scripts/run_gpu.sh 1`;
-   - push `results/`.
-2. **Read it with `packedjit report`** and check the five predictions at the end of section 9.10. Note which held and which did not; a failed prediction is a finding.
-3. **If grouping holds:** make `split="warp"` the planner's default and describe the rule as part of rule ①. If it fails on sorted data, inspect the per-stage `warp_reach` against the exact counts (`packedjit plan --split warp`).
-4. **If `--narrow` helps:** make it the default where it fits, and report the instruction-bound finding with the Nsight numbers.
-5. **E2 write-up:** ours (plain, packed, planner) against DuckDB and cuDF, time and GPU memory. Try Sirius once on the laptop (its README); if it does not build, say so in the report.
-6. **Report:** use only numbers from saved outputs, each labelled measured or derived; `packedjit report` output for every table; charts from the same CSVs.
-7. **Reading still owed:** GPU-FOR and FastLanes-GPU in full; the Huang et al. slide-3 figures (problem 4).
-8. **Stretch, if the deadline allows:** skewed or stale statistics (perturb catalog min/max, measure regret); dictionary columns in the core experiments; level B; a second GPU model.
+1. **Write the report** from sections 3, 5 and 9.9–9.11. Generate every table with `packedjit report` and build charts from the same CSVs; label every number measured or derived.
+   Main figures:
+   - the planner before and after, by row order;
+   - zone skipping per row against per chunk;
+   - time against bits per warp and per thread;
+   - regret;
+   - Q1 with totals indexed by group against in registers;
+   - E2 with GPU memory.
+
+   Report the failed prediction (32-bit at SF 10) and the reason.
+2. **Make the tested choices the defaults:** `split="warp"` for the planner, and the chunk zone loop (already the default). Keep `--narrow` optional: it helps when data fits in L2, little at SF 10, and slowed one Q1 configuration by 6%.
+3. **Two experiments that would strengthen the claim** (optional fourth GPU run):
+   - A clustering sweep: rows sorted, then shuffled within windows of k rows, at several k. It shows where splitting starts to pay and whether the zone-map model tracks it. It would need a new `--order` form.
+   - A fixed-policy table: never split, always split, the planner, and the oracle. This can be computed from existing CSVs.
+4. **Optionally, fix the TPC-H-order misjudgment** (problem 25) with a finer statistic, for example min/max per 32 rows, so the planner sees within-chunk clustering. That is 32× more zone entries; a stretch item.
+5. **Tooling for a fourth run:** `inspect_gpu.sh` now extracts the cubin; Nsight needs the counter permission. The prototype benchmark needs a CUDA toolkit newer than 12.8 (unverified), or drop it (M1 is met).
+6. **Sirius:** try once; if it does not build, say so in the report (cuDF is the fallback).
+7. **Reading still owed:** GPU-FOR and FastLanes-GPU in full; the Huang et al. slide-3 figures.
 
 ---
 

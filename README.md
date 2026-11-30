@@ -9,16 +9,13 @@ project for CSE 584, Fall 2026. **Start with
 October plan. **What to do now: [NEXT_STEPS.md](NEXT_STEPS.md).**
 
 **Status.** Everything runs and is tested on a laptop without a GPU (314
-tests). Two GPU runs (RTX 5070 Ti Laptop, 2026-11-29; SF 1 and SF 10) matched
-DuckDB everywhere; their analysis is in [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md)
-sections 9.8-9.9. The second run showed that one test per filter stage is
-slower on unclustered rows, that packed kernels are limited by instructions,
-not memory, that the per-row zone check cost more than it saved on sorted
-rows, and that Q1's group totals sat in local memory. The generator now
-groups tests (`--split warp`), has a 32-bit mode (`--narrow`), checks zone maps
-once per chunk, and keeps group totals in registers; E2 baselines (DuckDB,
-cuDF) and a GPU inspection script were added (section 9.10). Next: the third
-GPU run, see [NEXT_STEPS.md](NEXT_STEPS.md).
+tests). Three GPU runs (RTX 5070 Ti Laptop, 2026-11-29; SF 1 and SF 10)
+matched DuckDB everywhere. In the third, the planner (grouped tests,
+`--split warp`, and zone maps checked once per chunk) was 4% faster than the
+unplanned packed kernel on TPC-H order, 38% faster on sorted rows and level with it on
+shuffled rows; packed kernels were about 22x faster than DuckDB. Analysis:
+[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) sections 9.9-9.11; next steps:
+[NEXT_STEPS.md](NEXT_STEPS.md).
 
 ## Setup
 

@@ -224,6 +224,9 @@ def cache(folder: Path) -> str:
 
 def baselines_section(folder: Path) -> str:
     ours = by_key(load(folder, "planner_tpch.csv"))
+    # Q1 is not in the planner suite; take its plain and packed times from levels.
+    for key, r in by_key(load(folder, "levels.csv")).items():
+        ours.setdefault(key, r)
     systems = {}
     for name in ("duckdb", "cudf"):
         recs = load(folder, f"{name}.csv")
@@ -252,7 +255,9 @@ def baselines_section(folder: Path) -> str:
             mem.append(f"- {q} GPU data: plain {int(p['data_bytes']) / 2**20:.0f} MiB, packed "
                        f"{int(c['data_bytes']) / 2**20:.0f} MiB"
                        + (f", cuDF {int(cu['data_bytes']) / 2**20:.0f} MiB" if cu and cu["data_bytes"] else ""))
-    return "Median ms, TPC-H row order.\n\n" + table(head, rows) + ("\n\n" + "\n".join(mem) if mem else "")
+    return ("Median ms, TPC-H row order. Ours: kernel time only (columns already on the GPU, compile "
+            "excluded; see section 8). DuckDB: all CPU threads, in-memory table. cuDF: default "
+            "allocator, generic DataFrame operations (not tuned).\n\n") + table(head, rows) + ("\n\n" + "\n".join(mem) if mem else "")
 
 
 SECTIONS = [("1. Correctness", correctness), ("2. Clocks", clocks), ("3. Reduction", reduction),

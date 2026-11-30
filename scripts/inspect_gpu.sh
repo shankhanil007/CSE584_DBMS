@@ -14,7 +14,8 @@
 #   - memory-bound or instruction-bound (Nsight Compute "SpeedOfLight")?
 #
 # The binaries come from CuPy's own NVRTC compile (CuPy caches each compiled
-# kernel as a .cubin file), so they are exactly what the benchmarks ran and
+# kernel in a .cubin file with a header of its own; the ELF image inside is
+# extracted to kernel.cubin), so they are exactly what the benchmarks ran and
 # no host compiler is involved. cuobjdump and ncu come with the CUDA toolkit.
 # Every step is optional: a missing tool is reported, not fatal.
 set -uo pipefail
@@ -44,7 +45,21 @@ for entry in "${CONFIGS[@]}"; do
     packedjit show-code --data "$D" "${flags[@]}" > "$dir/kernel.cu"
     CUPY_CACHE_DIR="$dir/cupy_cache" packedjit query --data "$D" "${flags[@]}" --backend cuda --check \
         > "$dir/query.txt" 2>&1 || echo "$name: query failed, see $dir/query.txt"
-    cubin="$(find "$dir/cupy_cache" -name '*.cubin' 2>/dev/null | head -1)"
+    cached="$(find "$dir/cupy_cache" -name '*.cubin' 2>/dev/null | head -1)"
+    cubin=""
+    if [ -n "$cached" ]; then
+        # CuPy's cache file is not a bare cubin (the third run's cuobjdump said
+        # "does not contain device code"): cut it at the ELF header.
+        cubin="$dir/kernel.cubin"
+        python - "$cached" "$cubin" <<'PY2' || cubin=""
+import sys
+data = open(sys.argv[1], "rb").read()
+at = data.find(b"\x7fELF")
+if at < 0:
+    sys.exit(f"no ELF image in {sys.argv[1]}")
+open(sys.argv[2], "wb").write(data[at:])
+PY2
+    fi
     if [ -n "$cubin" ] && have cuobjdump; then
         cuobjdump -res-usage "$cubin" > "$dir/resources.txt" 2>&1
         cuobjdump -sass "$cubin" > "$dir/kernel.sass" 2>&1
