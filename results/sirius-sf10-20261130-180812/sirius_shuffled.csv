@@ -1,0 +1,97 @@
+query,system,data_order,detail,rows,run_ms_min,run_ms_median,repeats,data_bytes,correct
+q6,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,22.2657,24.273,25,10485760,1
+q1,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,53.7534,57.7049,25,10485760,1
+q6v_1f_1pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,18.7703,19.5927,25,10485760,1
+q6v_1f_5pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,18.9514,19.5718,25,10485760,1
+q6v_1f_10pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,19.5486,20.5475,25,10485760,1
+q6v_1f_25pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,19.4786,20.3796,25,10485760,1
+q6v_1f_50pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,18.9006,19.5277,25,10485760,1
+q6v_1f_90pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,19.4346,20.478,25,10485760,1
+q6v_2f_1pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,21.4207,22.3891,25,10485760,1
+q6v_2f_5pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,20.083,21.2729,25,10485760,1
+q6v_2f_10pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,20.9976,21.5911,25,10485760,1
+q6v_2f_25pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,20.9885,22.0217,25,10485760,1
+q6v_2f_50pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,20.4456,21.0831,25,10485760,1
+q6v_2f_90pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,23.2125,24.6281,25,10485760,1
+q6v_3f_1pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,23.4911,24.444,25,10485760,1
+q6v_3f_5pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,23.9619,24.7742,25,10485760,1
+q6v_3f_10pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,22.6749,23.8687,25,10485760,1
+q6v_3f_25pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,24.6769,25.5721,25,10485760,1
+q6v_3f_50pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,23.8615,24.5564,25,10485760,1
+q6v_3f_90pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,21.3222,23.2741,25,10485760,1
+q6v_4f_1pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,26.1821,27.4853,25,10485760,1
+q6v_4f_5pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,26.9967,28.4772,25,10485760,1
+q6v_4f_10pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,25.0485,26.1977,25,10485760,1
+q6v_4f_25pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,26.1113,27.9904,25,10485760,1
+q6v_4f_50pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,28.3998,29.4428,25,10485760,1
+q6v_4f_90pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,26.8818,28.5096,25,10485760,1
+q6v_5f_1pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,28.9991,30.8684,25,10485760,1
+q6v_5f_5pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,29.5611,30.6882,25,10485760,1
+q6v_5f_10pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,31.2685,33.2211,25,10485760,1
+q6v_5f_25pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,28.3039,30.2682,25,10485760,1
+q6v_5f_50pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,29.0432,30.0736,25,10485760,1
+q6v_5f_90pct,sirius,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,27.0662,28.1872,25,10485760,1
+q6,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,22.7198,23.7675,25,0,1
+q1,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,48.3119,53.8965,25,0,1
+q6v_1f_1pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,18.2622,18.9412,25,0,1
+q6v_1f_5pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,18.0603,18.9202,25,0,1
+q6v_1f_10pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,18.9068,19.6692,25,0,1
+q6v_1f_25pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,19.2069,19.967,25,0,1
+q6v_1f_50pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,18.219,18.8964,25,0,1
+q6v_1f_90pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,18.5922,19.3048,25,0,1
+q6v_2f_1pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,21.1063,22.1209,25,0,1
+q6v_2f_5pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,20.1822,21.5119,25,0,1
+q6v_2f_10pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,19.2407,20.0331,25,0,1
+q6v_2f_25pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,21.2218,22.0014,25,0,1
+q6v_2f_50pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,20.3371,20.8842,25,0,1
+q6v_2f_90pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,22.224,22.9972,25,0,1
+q6v_3f_1pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,22.6511,23.7719,25,0,1
+q6v_3f_5pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,23.1131,23.9888,25,0,1
+q6v_3f_10pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,21.6327,22.6651,25,0,1
+q6v_3f_25pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,23.618,24.6673,25,0,1
+q6v_3f_50pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,22.4589,23.4187,25,0,1
+q6v_3f_90pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,20.5092,20.8237,25,0,1
+q6v_4f_1pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,25.5623,27.0199,25,0,1
+q6v_4f_5pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,26.4328,27.3374,25,0,1
+q6v_4f_10pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,25.6187,26.2125,25,0,1
+q6v_4f_25pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,25.7265,26.8937,25,0,1
+q6v_4f_50pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,27.4074,28.0987,25,0,1
+q6v_4f_90pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,25.3554,26.8828,25,0,1
+q6v_5f_1pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,27.9596,28.8012,25,0,1
+q6v_5f_5pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,27.9062,29.2598,25,0,1
+q6v_5f_10pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,30.8594,31.9082,25,0,1
+q6v_5f_25pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,27.0827,28.2449,25,0,1
+q6v_5f_50pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,27.3686,28.471,25,0,1
+q6v_5f_90pct,sirius-raw,shuffled:42,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,26.1802,27.0017,25,0,1
+q6,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,10.8594,12.0526,25,,1
+q1,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,63.2208,63.9416,25,,1
+q6v_1f_1pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,8.7807,9.6808,25,,1
+q6v_1f_5pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,9.1038,9.6986,25,,1
+q6v_1f_10pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,9.7001,10.1307,25,,1
+q6v_1f_25pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,9.9624,10.5335,25,,1
+q6v_1f_50pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,9.3696,9.5887,25,,1
+q6v_1f_90pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,6.0999,6.2156,25,,1
+q6v_2f_1pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,12.1378,12.3923,25,,1
+q6v_2f_5pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,10.497,10.6919,25,,1
+q6v_2f_10pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,12.3387,12.6759,25,,1
+q6v_2f_25pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,14.3401,14.5478,25,,1
+q6v_2f_50pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,10.6683,11.0137,25,,1
+q6v_2f_90pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,12.387,13.0206,25,,1
+q6v_3f_1pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,15.124,15.3338,25,,1
+q6v_3f_5pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,15.5558,15.722,25,,1
+q6v_3f_10pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,14.7045,15.0648,25,,1
+q6v_3f_25pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,18.5763,18.9051,25,,1
+q6v_3f_50pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,17.4221,17.6343,25,,1
+q6v_3f_90pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,11.4997,11.7164,25,,1
+q6v_4f_1pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,16.6474,17.0094,25,,1
+q6v_4f_5pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,17.8125,18.1394,25,,1
+q6v_4f_10pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,17.3407,17.6507,25,,1
+q6v_4f_25pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,21.7533,22.0898,25,,1
+q6v_4f_50pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,23.1798,23.6325,25,,1
+q6v_4f_90pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,17.6963,18.0393,25,,1
+q6v_5f_1pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,18.2275,18.5042,25,,1
+q6v_5f_5pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,20.0851,20.9764,25,,1
+q6v_5f_10pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,22.212,22.4607,25,,1
+q6v_5f_25pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,22.5083,22.9605,25,,1
+q6v_5f_50pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,22.4339,22.824,25,,1
+q6v_5f_90pct,sirius-cpu,shuffled:42,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,17.7255,18.0002,25,,1

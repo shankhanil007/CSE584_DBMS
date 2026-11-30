@@ -1,0 +1,97 @@
+query,system,data_order,detail,rows,run_ms_min,run_ms_median,repeats,data_bytes,correct
+q6,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,11.7972,12.2786,25,10485760,1
+q1,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,43.2109,49.5176,25,10485760,1
+q6v_1f_1pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,11.6592,12.2499,25,10485760,1
+q6v_1f_5pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,12.1396,12.5664,25,10485760,1
+q6v_1f_10pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,11.4616,11.9253,25,10485760,1
+q6v_1f_25pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,20.3268,21.4885,25,10485760,1
+q6v_1f_50pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,19.5564,20.5012,25,10485760,1
+q6v_1f_90pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,18.8087,19.8741,25,10485760,1
+q6v_2f_1pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,11.7537,12.0288,25,10485760,1
+q6v_2f_5pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,11.8147,12.1201,25,10485760,1
+q6v_2f_10pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,22.0575,22.954,25,10485760,1
+q6v_2f_25pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,12.5128,13.4816,25,10485760,1
+q6v_2f_50pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,20.4959,21.5619,25,10485760,1
+q6v_2f_90pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,23.6487,24.6416,25,10485760,1
+q6v_3f_1pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,12.2994,12.5591,25,10485760,1
+q6v_3f_5pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,12.0835,13.0244,25,10485760,1
+q6v_3f_10pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,23.0961,24.0455,25,10485760,1
+q6v_3f_25pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,24.3396,25.3915,25,10485760,1
+q6v_3f_50pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,23.2697,23.9873,25,10485760,1
+q6v_3f_90pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,21.3199,21.9768,25,10485760,1
+q6v_4f_1pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,12.6575,13.5627,25,10485760,1
+q6v_4f_5pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,15.5149,16.7932,25,10485760,1
+q6v_4f_10pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,23.8091,25.5376,25,10485760,1
+q6v_4f_25pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,25.6137,26.8849,25,10485760,1
+q6v_4f_50pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,27.4124,28.8556,25,10485760,1
+q6v_4f_90pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,27.1157,28.493,25,10485760,1
+q6v_5f_1pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,14.2459,15.9166,25,10485760,1
+q6v_5f_5pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,25.8504,28.183,25,10485760,1
+q6v_5f_10pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,28.1066,29.3304,25,10485760,1
+q6v_5f_25pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,27.5569,29.0227,25,10485760,1
+q6v_5f_50pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,27.4759,28.9397,25,10485760,1
+q6v_5f_90pct,sirius,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression on",59986052,27.2543,28.3049,25,10485760,1
+q6,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,11.7625,12.0145,25,0,1
+q1,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,43.4148,44.9397,25,0,1
+q6v_1f_1pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,11.4377,11.6549,25,0,1
+q6v_1f_5pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,11.4518,11.8203,25,0,1
+q6v_1f_10pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,12.2758,12.5425,25,0,1
+q6v_1f_25pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,20.2448,21.1455,25,0,1
+q6v_1f_50pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,18.6008,20.1502,25,0,1
+q6v_1f_90pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,19.8674,20.1986,25,0,1
+q6v_2f_1pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,11.7896,12.3139,25,0,1
+q6v_2f_5pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,11.9152,12.3377,25,0,1
+q6v_2f_10pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,20.0522,21.0278,25,0,1
+q6v_2f_25pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,11.9955,13.2592,25,0,1
+q6v_2f_50pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,20.6706,21.1817,25,0,1
+q6v_2f_90pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,22.8714,23.8259,25,0,1
+q6v_3f_1pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,11.8186,12.0526,25,0,1
+q6v_3f_5pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,12.0146,12.7849,25,0,1
+q6v_3f_10pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,22.7305,23.9716,25,0,1
+q6v_3f_25pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,24.0357,25.1473,25,0,1
+q6v_3f_50pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,22.7875,24.0011,25,0,1
+q6v_3f_90pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,20.8521,22.4424,25,0,1
+q6v_4f_1pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,12.1158,13.4431,25,0,1
+q6v_4f_5pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,16.6924,18.2966,25,0,1
+q6v_4f_10pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,23.8735,25.2614,25,0,1
+q6v_4f_25pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,25.417,26.3975,25,0,1
+q6v_4f_50pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,27.0527,28.0086,25,0,1
+q6v_4f_90pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,26.2986,27.9412,25,0,1
+q6v_5f_1pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,14.1314,15.5735,25,0,1
+q6v_5f_5pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,26.2066,28.5552,25,0,1
+q6v_5f_10pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,27.8535,29.7139,25,0,1
+q6v_5f_25pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,26.4089,27.9107,25,0,1
+q6v_5f_50pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,26.9788,28.0221,25,0,1
+q6v_5f_90pct,sirius-raw,sorted:l_shipdate,"DuckDB 2.0.1, pinned on GPU, compression off",59986052,26.0679,27.6923,25,0,1
+q6,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,2.4117,3.3574,25,,1
+q1,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,40.8796,42.5939,25,,1
+q6v_1f_1pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,1.1589,1.2849,25,,1
+q6v_1f_5pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,1.2218,1.3612,25,,1
+q6v_1f_10pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,1.4706,1.644,25,,1
+q6v_1f_25pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,8.9082,9.3619,25,,1
+q6v_1f_50pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,8.7676,9.0668,25,,1
+q6v_1f_90pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,5.6718,5.8163,25,,1
+q6v_2f_1pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,2.3394,2.463,25,,1
+q6v_2f_5pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,2.9106,3.1096,25,,1
+q6v_2f_10pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,11.1915,11.6324,25,,1
+q6v_2f_25pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,6.3205,6.5248,25,,1
+q6v_2f_50pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,10.0086,10.2749,25,,1
+q6v_2f_90pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,11.6728,11.9951,25,,1
+q6v_3f_1pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,3.8968,4.0796,25,,1
+q6v_3f_5pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,5.7463,5.9737,25,,1
+q6v_3f_10pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,13.4041,14.001,25,,1
+q6v_3f_25pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,10.3072,10.532,25,,1
+q6v_3f_50pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,10.6946,11.0364,25,,1
+q6v_3f_90pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,10.3871,10.7314,25,,1
+q6v_4f_1pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,5.5369,5.7148,25,,1
+q6v_4f_5pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,7.9066,8.1123,25,,1
+q6v_4f_10pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,8.4469,8.7726,25,,1
+q6v_4f_25pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,12.8359,13.1659,25,,1
+q6v_4f_50pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,15.9498,16.2227,25,,1
+q6v_4f_90pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,12.4234,12.6313,25,,1
+q6v_5f_1pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,6.9218,7.3079,25,,1
+q6v_5f_5pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,9.7176,10.072,25,,1
+q6v_5f_10pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,12.1445,12.4664,25,,1
+q6v_5f_25pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,14.4042,14.9915,25,,1
+q6v_5f_50pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,15.3712,15.7434,25,,1
+q6v_5f_90pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,12.0605,12.4807,25,,1

@@ -1,0 +1,37 @@
+NVIDIA GeForce RTX 5070 Ti Laptop GPU, 11.9 GiB (10.8 GiB free), CuPy 14.2.0
+data: 59,986,052 rows in sorted:l_shipdate order; suite endtoend
+query           system      detail                                                  run ms      MiB  ok
+-------------------------------------------------------------------------------------------------------
+q6              endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.677   329.84  yes
+q1              endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      4.740   379.89  yes
+q6v_1f_1pct     endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.148   286.93  yes
+q6v_1f_5pct     endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.379   286.93  yes
+q6v_1f_10pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.003   286.93  yes
+q6v_1f_25pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.437   228.83  yes
+q6v_1f_50pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.450   228.83  yes
+q6v_1f_90pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.148   200.23  yes
+q6v_2f_1pct     endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.622   437.10  yes
+q6v_2f_5pct     endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.232   286.93  yes
+q6v_2f_10pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.853   379.00  yes
+q6v_2f_25pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.508   329.84  yes
+q6v_2f_50pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.571   228.83  yes
+q6v_2f_90pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.830   350.39  yes
+q6v_3f_1pct     endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.982   480.00  yes
+q6v_3f_5pct     endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.686   465.70  yes
+q6v_3f_10pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.932   393.30  yes
+q6v_3f_25pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.777   480.00  yes
+q6v_3f_50pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.696   358.44  yes
+q6v_3f_90pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.361   243.13  yes
+q6v_4f_1pct     endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.538   480.00  yes
+q6v_4f_5pct     endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.786   480.00  yes
+q6v_4f_10pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.883   465.70  yes
+q6v_4f_25pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      2.063   508.61  yes
+q6v_4f_50pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      2.377   508.61  yes
+q6v_4f_90pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      2.097   437.10  yes
+q6v_5f_1pct     endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.680   508.61  yes
+q6v_5f_5pct     endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.849   508.61  yes
+q6v_5f_10pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.964   508.61  yes
+q6v_5f_25pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      2.059   508.61  yes
+q6v_5f_50pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      2.033   480.00  yes
+q6v_5f_90pct    endtoend    packedjit C+enc+late+plan:warp+merge+zone+split:war      1.940   437.10  yes
+wrote results/sirius-sf10-20261130-180812/endtoend_sorted.csv

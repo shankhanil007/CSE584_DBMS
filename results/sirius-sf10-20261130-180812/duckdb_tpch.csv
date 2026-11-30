@@ -1,0 +1,65 @@
+query,system,data_order,detail,rows,run_ms_min,run_ms_median,repeats,data_bytes,correct
+q6,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,9.6062,10.3668,25,,1
+q1,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,34.178,34.9707,25,,1
+q6v_1f_1pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,6.2957,6.8102,25,,1
+q6v_1f_5pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,6.6231,7.0822,25,,1
+q6v_1f_10pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,6.7015,7.7942,25,,1
+q6v_1f_25pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,7.839,8.6331,25,,1
+q6v_1f_50pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,7.7409,10.7278,25,,1
+q6v_1f_90pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,4.5939,5.121,25,,1
+q6v_2f_1pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,9.1477,10.1948,25,,1
+q6v_2f_5pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,8.1472,8.8396,25,,1
+q6v_2f_10pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,9.4795,9.8528,25,,1
+q6v_2f_25pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,10.7089,11.3965,25,,1
+q6v_2f_50pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,8.1405,8.5241,25,,1
+q6v_2f_90pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,9.368,9.9842,25,,1
+q6v_3f_1pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,10.9909,11.8933,25,,1
+q6v_3f_5pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,11.6496,12.2171,25,,1
+q6v_3f_10pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,11.3219,11.7323,25,,1
+q6v_3f_25pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,14.8655,15.8174,25,,1
+q6v_3f_50pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,12.7309,13.435,25,,1
+q6v_3f_90pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,8.3578,8.8948,25,,1
+q6v_4f_1pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,12.4937,13.146,25,,1
+q6v_4f_5pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,13.1609,13.8127,25,,1
+q6v_4f_10pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,12.8448,13.5723,25,,1
+q6v_4f_25pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,16.0196,16.8359,25,,1
+q6v_4f_50pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,18.0959,19.1677,25,,1
+q6v_4f_90pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,13.4132,13.9862,25,,1
+q6v_5f_1pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,13.8627,14.8431,25,,1
+q6v_5f_5pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,14.8365,15.5101,25,,1
+q6v_5f_10pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,16.35,17.1746,25,,1
+q6v_5f_25pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,16.8782,17.1312,25,,1
+q6v_5f_50pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,16.8515,17.1228,25,,1
+q6v_5f_90pct,duckdb-file,tpch,"DuckDB 2.0.1, 24 threads, checkpointed file, BitPacking 58%, DICT_FSST 42%",59986052,13.1478,13.7057,25,,1
+q6,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,16.2656,17.1331,25,,1
+q1,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,85.8577,93.7274,25,,1
+q6v_1f_1pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,7.7533,8.4172,25,,1
+q6v_1f_5pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,9.1482,9.2863,25,,1
+q6v_1f_10pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,10.5245,10.7654,25,,1
+q6v_1f_25pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,18.3363,18.6226,25,,1
+q6v_1f_50pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,18.2758,18.5639,25,,1
+q6v_1f_90pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,12.6064,13.443,25,,1
+q6v_2f_1pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,12.2762,12.4852,25,,1
+q6v_2f_5pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,13.4129,13.5849,25,,1
+q6v_2f_10pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,23.1728,23.4272,25,,1
+q6v_2f_25pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,21.2365,21.6202,25,,1
+q6v_2f_50pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,18.8224,18.9961,25,,1
+q6v_2f_90pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,18.9049,19.1205,25,,1
+q6v_3f_1pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,17.053,17.7213,25,,1
+q6v_3f_5pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,23.4789,23.8017,25,,1
+q6v_3f_10pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,24.2107,24.4793,25,,1
+q6v_3f_25pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,27.5962,28.0748,25,,1
+q6v_3f_50pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,27.9408,28.1736,25,,1
+q6v_3f_90pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,18.5108,18.8111,25,,1
+q6v_4f_1pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,21.1779,21.9214,25,,1
+q6v_4f_5pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,25.318,25.6353,25,,1
+q6v_4f_10pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,27.5326,27.8434,25,,1
+q6v_4f_25pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,33.9462,34.3628,25,,1
+q6v_4f_50pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,34.1851,34.5673,25,,1
+q6v_4f_90pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,22.4274,22.835,25,,1
+q6v_5f_1pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,25.251,25.706,25,,1
+q6v_5f_5pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,31.6109,31.8352,25,,1
+q6v_5f_10pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,33.7148,34.0427,25,,1
+q6v_5f_25pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,34.3869,34.962,25,,1
+q6v_5f_50pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,29.0007,29.3126,25,,1
+q6v_5f_90pct,duckdb,tpch,"DuckDB 2.0.1, 24 threads, in memory, Uncompressed 100%",59986052,23.3922,23.8094,25,,1
