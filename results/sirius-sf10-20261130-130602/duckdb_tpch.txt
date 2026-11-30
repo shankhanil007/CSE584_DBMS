@@ -1,0 +1,36 @@
+data: 59,986,052 rows in tpch order; suite duckdb
+query           system      detail                                                  run ms      MiB  ok
+-------------------------------------------------------------------------------------------------------
+q6              duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             18.765           yes
+q1              duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             85.232           yes
+q6v_1f_1pct     duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory              8.424           yes
+q6v_1f_5pct     duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory              9.933           yes
+q6v_1f_10pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             10.637           yes
+q6v_1f_25pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             18.208           yes
+q6v_1f_50pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             18.236           yes
+q6v_1f_90pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             12.774           yes
+q6v_2f_1pct     duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             12.070           yes
+q6v_2f_5pct     duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             13.356           yes
+q6v_2f_10pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             23.449           yes
+q6v_2f_25pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             21.278           yes
+q6v_2f_50pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             18.485           yes
+q6v_2f_90pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             18.571           yes
+q6v_3f_1pct     duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             16.770           yes
+q6v_3f_5pct     duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             23.317           yes
+q6v_3f_10pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             24.104           yes
+q6v_3f_25pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             29.364           yes
+q6v_3f_50pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             27.505           yes
+q6v_3f_90pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             18.435           yes
+q6v_4f_1pct     duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             21.089           yes
+q6v_4f_5pct     duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             25.151           yes
+q6v_4f_10pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             27.309           yes
+q6v_4f_25pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             33.696           yes
+q6v_4f_50pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             34.463           yes
+q6v_4f_90pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             22.371           yes
+q6v_5f_1pct     duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             25.122           yes
+q6v_5f_5pct     duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             31.332           yes
+q6v_5f_10pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             33.628           yes
+q6v_5f_25pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             34.249           yes
+q6v_5f_50pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             28.763           yes
+q6v_5f_90pct    duckdb      DuckDB 2.0.1, 24 threads, 9.2 GiB in memory             22.331           yes
+wrote results/sirius-sf10-20261130-130602/duckdb_tpch.csv

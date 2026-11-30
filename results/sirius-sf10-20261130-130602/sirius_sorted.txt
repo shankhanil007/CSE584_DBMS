@@ -1,0 +1,103 @@
+Sirius: installing sirius_cuda13. This one-time download is large and may take a few minutes.
+Sirius: installing sirius_cuda13 failed after 59.8 s.
+Sirius: queries run on DuckDB's CPU engine; SELECT fallback_reason FROM sirius_status() shows why.
+data: 59,986,052 rows in sorted:l_shipdate order; suite sirius
+query           system      detail                                                  run ms      MiB  ok
+-------------------------------------------------------------------------------------------------------
+q6              sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q1              sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_1pct     sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_5pct     sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_10pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_25pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_50pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_90pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_1pct     sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_5pct     sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_10pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_25pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_50pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_90pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_1pct     sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_5pct     sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_10pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_25pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_50pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_90pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_1pct     sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_5pct     sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_10pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_25pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_50pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_90pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_1pct     sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_5pct     sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_10pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_25pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_50pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_90pct    sirius      pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6              sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q1              sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_1pct     sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_5pct     sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_10pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_25pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_50pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_1f_90pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_1pct     sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_5pct     sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_10pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_25pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_50pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_2f_90pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_1pct     sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_5pct     sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_10pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_25pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_50pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_3f_90pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_1pct     sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_5pct     sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_10pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_25pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_50pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_4f_90pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_1pct     sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_5pct     sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_10pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_25pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_50pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6v_5f_90pct    sirius-raw  pin_table failed: Catalog Error: unrecognized confi          -           NO
+q6              sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      2.738           yes
+q1              sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa     24.122           yes
+q6v_1f_1pct     sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      0.873           yes
+q6v_1f_5pct     sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      0.952           yes
+q6v_1f_10pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      1.205           yes
+q6v_1f_25pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      7.593           yes
+q6v_1f_50pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      7.161           yes
+q6v_1f_90pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      4.563           yes
+q6v_2f_1pct     sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      1.786           yes
+q6v_2f_5pct     sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      2.455           yes
+q6v_2f_10pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      9.449           yes
+q6v_2f_25pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      5.180           yes
+q6v_2f_50pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      8.442           yes
+q6v_2f_90pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa     10.216           yes
+q6v_3f_1pct     sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      3.175           yes
+q6v_3f_5pct     sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      4.765           yes
+q6v_3f_10pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa     11.315           yes
+q6v_3f_25pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      8.484           yes
+q6v_3f_50pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      9.565           yes
+q6v_3f_90pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      9.319           yes
+q6v_4f_1pct     sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      4.910           yes
+q6v_4f_5pct     sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      7.187           yes
+q6v_4f_10pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      7.126           yes
+q6v_4f_25pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa     10.803           yes
+q6v_4f_50pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa     13.088           yes
+q6v_4f_90pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa     10.087           yes
+q6v_5f_1pct     sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      5.819           yes
+q6v_5f_5pct     sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa      8.564           yes
+q6v_5f_10pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa     10.084           yes
+q6v_5f_25pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa     11.626           yes
+q6v_5f_50pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa     12.761           yes
+q6v_5f_90pct    sirius-cpu  DuckDB 2.0.1 with Sirius loaded, gpu_execution = fa     10.246           yes
+wrote results/sirius-sf10-20261130-130602/sirius_sorted.csv

@@ -1,0 +1,36 @@
+data: 59,986,052 rows in sorted:l_shipdate order; suite duckdb
+query           system      detail                                                  run ms      MiB  ok
+-------------------------------------------------------------------------------------------------------
+q6              duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory              4.509           yes
+q1              duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             68.924           yes
+q6v_1f_1pct     duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory              0.898           yes
+q6v_1f_5pct     duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory              1.557           yes
+q6v_1f_10pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory              2.188           yes
+q6v_1f_25pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             18.538           yes
+q6v_1f_50pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             19.162           yes
+q6v_1f_90pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             15.480           yes
+q6v_2f_1pct     duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory              3.154           yes
+q6v_2f_5pct     duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory              4.066           yes
+q6v_2f_10pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             23.454           yes
+q6v_2f_25pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             10.569           yes
+q6v_2f_50pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             19.098           yes
+q6v_2f_90pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             18.920           yes
+q6v_3f_1pct     duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory              5.342           yes
+q6v_3f_5pct     duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             10.124           yes
+q6v_3f_10pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             25.576           yes
+q6v_3f_25pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             16.736           yes
+q6v_3f_50pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             20.506           yes
+q6v_3f_90pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             19.632           yes
+q6v_4f_1pct     duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory              8.346           yes
+q6v_4f_5pct     duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             12.833           yes
+q6v_4f_10pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             15.147           yes
+q6v_4f_25pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             23.295           yes
+q6v_4f_50pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             27.058           yes
+q6v_4f_90pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             19.300           yes
+q6v_5f_1pct     duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             11.762           yes
+q6v_5f_5pct     duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             18.988           yes
+q6v_5f_10pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             21.284           yes
+q6v_5f_25pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             24.934           yes
+q6v_5f_50pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             23.982           yes
+q6v_5f_90pct    duckdb      DuckDB 2.0.1, 24 threads, 6.1 GiB in memory             19.669           yes
+wrote results/sirius-sf10-20261130-130602/duckdb_sorted.csv

@@ -1,0 +1,225 @@
+query,system,data_order,detail,rows,run_ms_min,run_ms_median,repeats,data_bytes,correct
+q6,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q1,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_1pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_5pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_10pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_25pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_50pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_90pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_1pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_5pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_10pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_25pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_50pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_90pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_1pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_5pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_10pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_25pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_50pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_90pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_1pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_5pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_10pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_25pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_50pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_90pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_1pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_5pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_10pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_25pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_50pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_90pct,sirius,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q1,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_1pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_5pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_10pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_25pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_50pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_1f_90pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_1pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_5pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_10pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_25pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_50pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_2f_90pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_1pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_5pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_10pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_25pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_50pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_3f_90pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_1pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_5pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_10pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_25pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_50pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_4f_90pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_1pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_5pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_10pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_25pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_50pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6v_5f_90pct,sirius-raw,sorted:l_shipdate,"pin_table failed: Catalog Error: unrecognized configuration parameter ""pin_table_compression""
+
+Did you mean: ""disabled_compression_methods",59986052,,,0,,0
+q6,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,2.395,2.7376,25,,1
+q1,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,23.2185,24.1225,25,,1
+q6v_1f_1pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,0.7576,0.8731,25,,1
+q6v_1f_5pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,0.8918,0.9519,25,,1
+q6v_1f_10pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,1.0986,1.2049,25,,1
+q6v_1f_25pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,7.1586,7.5926,25,,1
+q6v_1f_50pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,6.6399,7.1613,25,,1
+q6v_1f_90pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,4.2925,4.5627,25,,1
+q6v_2f_1pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,1.6864,1.7865,25,,1
+q6v_2f_5pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,2.1911,2.4549,25,,1
+q6v_2f_10pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,8.8128,9.449,25,,1
+q6v_2f_25pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,4.8972,5.1801,25,,1
+q6v_2f_50pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,7.906,8.4416,25,,1
+q6v_2f_90pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,9.5708,10.216,25,,1
+q6v_3f_1pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,2.9417,3.1754,25,,1
+q6v_3f_5pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,4.5099,4.7647,25,,1
+q6v_3f_10pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,10.7249,11.3151,25,,1
+q6v_3f_25pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,7.8549,8.4839,25,,1
+q6v_3f_50pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,8.7104,9.5648,25,,1
+q6v_3f_90pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,8.8024,9.3185,25,,1
+q6v_4f_1pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,4.5743,4.9102,25,,1
+q6v_4f_5pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,6.3179,7.1873,25,,1
+q6v_4f_10pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,6.8432,7.1258,25,,1
+q6v_4f_25pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,10.2097,10.803,25,,1
+q6v_4f_50pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,12.5345,13.0884,25,,1
+q6v_4f_90pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,9.8006,10.0866,25,,1
+q6v_5f_1pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,5.5131,5.8187,25,,1
+q6v_5f_5pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,7.8555,8.5643,25,,1
+q6v_5f_10pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,9.7028,10.0839,25,,1
+q6v_5f_25pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,11.2695,11.6262,25,,1
+q6v_5f_50pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,12.2139,12.7608,25,,1
+q6v_5f_90pct,sirius-cpu,sorted:l_shipdate,"DuckDB 2.0.1 with Sirius loaded, gpu_execution = false",59986052,9.9497,10.2461,25,,1

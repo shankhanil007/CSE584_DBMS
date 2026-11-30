@@ -1,0 +1,5 @@
+Sirius: installing sirius_cuda13. This one-time download is large and may take a few minutes.
+Sirius: installing sirius_cuda13 failed after 65.3 s.
+Sirius: queries run on DuckDB's CPU engine; SELECT fallback_reason FROM sirius_status() shows why.
+DuckDB 2.0.1
+Sirius loaded
