@@ -112,3 +112,47 @@ def test_cli_planner_commands(cat, sorted_cat, capsys):
     assert cli.main(["variants", "--data", d]) == 0
     assert "q6v_5f_90pct" in capsys.readouterr().out
     assert cli.main(["query", "--data", d, "--tpch", "q6", "--merge"]) == 2  # needs --plan
+
+
+def test_baselines_answer_like_duckdb(cat):
+    import pandas
+
+    from packedjit import baselines, fuzz
+    queries_ = bench.query_set(cat, None, True)[::4]
+    gen = fuzz.QueryGenerator(cat, 11)
+    extra = []
+    while len(extra) < 25:
+        sql = gen.query()
+        try:
+            sqlfront.bind(sql, cat)
+        except Exception:
+            continue
+        extra.append((f"random{len(extra)}", sql))
+    duck = baselines.run_duckdb(cat, queries_, repeats=1)
+    frames = baselines.run_frames(cat, queries_ + extra, pandas, "pandas", repeats=1)
+    assert len(duck) == len(queries_) and all(r["correct"] for r in duck)
+    assert all(r["correct"] for r in frames), [r["query"] for r in frames if not r["correct"]]
+    assert frames[0]["data_bytes"] > 0 and duck[0]["data_order"] == "tpch"
+
+
+def test_report_reads_a_results_folder(cat, tmp_path, capsys):
+    import pandas
+
+    from packedjit import baselines, report
+    qs = ["q6"]
+    for name, configs in (("planner_tpch", bench.planner_configs()), ("reduce_tpch", bench.reduce_configs()),
+                          ("levels", bench.default_configs())):
+        bench.write_csv(bench.run_matrix(cat, "twin", qs if name != "levels" else None, configs, repeats=1),
+                        tmp_path / f"{name}.csv")
+    bench.write_csv(bench.run_cache(cat, "twin", 3), tmp_path / "cache.csv")
+    q = bench.query_set(cat, qs)
+    bench.write_csv(baselines.run_duckdb(cat, q, repeats=1), tmp_path / "duckdb.csv")
+    bench.write_csv(baselines.run_frames(cat, q, pandas, "cudf", repeats=1), tmp_path / "cudf.csv")
+    text = report.report(tmp_path)
+    for title, _ in report.SECTIONS:
+        assert title in text
+    assert "no planner" not in text and "C+enc+late+plan:warp+merge+zone+split:warp" in text
+    assert "| q6 |" in text.split("## 9. E2 baselines")[1]
+    assert cli.main(["report", str(tmp_path)]) == 0
+    assert "## 5. Planner regret" in capsys.readouterr().out
+    assert cli.main(["bench", "--data", str(cat.path), "--suite", "duckdb", "--repeats", "1"]) == 0

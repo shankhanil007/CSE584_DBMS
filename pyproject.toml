@@ -10,7 +10,7 @@ requires-python = ">=3.10"
 dependencies = ["numpy", "duckdb", "sqlglot"]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "pandas"]  # pandas stands in for cuDF in the E2 baseline tests
 # Install CuPy on GPU machines only, picking the wheel that matches the CUDA
 # version there (for example cupy-cuda12x).
 

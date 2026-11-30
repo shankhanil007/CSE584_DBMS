@@ -8,13 +8,17 @@ project for CSE 584, Fall 2026. **Start with
 (spec, status, results, next steps). [HANDOFF.md](HANDOFF.md) is the older
 October plan. **What to do now: [NEXT_STEPS.md](NEXT_STEPS.md).**
 
-**Status.** Everything runs and is tested on a laptop without a GPU (275
-tests). The first GPU run (RTX 5070 Ti Laptop, TPC-H SF 1, 2026-11-29) matched
-DuckDB everywhere, but its timings were dominated by the final atomics, so the
-generator now combines totals per warp and per block first (`--reduce`).
-Results: `results/gpu-sf1-20261129-165025/`, explained in
-[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) section 9.8. Next: rerun
-`scripts/run_gpu.sh` (see "First run on a GPU").
+**Status.** Everything runs and is tested on a laptop without a GPU (314
+tests). Two GPU runs (RTX 5070 Ti Laptop, 2026-11-29; SF 1 and SF 10) matched
+DuckDB everywhere; their analysis is in [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md)
+sections 9.8-9.9. The second run showed that one test per filter stage is
+slower on unclustered rows, that packed kernels are limited by instructions,
+not memory, that the per-row zone check cost more than it saved on sorted
+rows, and that Q1's group totals sat in local memory. The generator now
+groups tests (`--split warp`), has a 32-bit mode (`--narrow`), checks zone maps
+once per chunk, and keeps group totals in registers; E2 baselines (DuckDB,
+cuDF) and a GPU inspection script were added (section 9.10). Next: the third
+GPU run, see [NEXT_STEPS.md](NEXT_STEPS.md).
 
 ## Setup
 
@@ -22,7 +26,7 @@ Results: `results/gpu-sf1-20261129-165025/`, explained in
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e '.[dev]'
-pytest                      # about 70 seconds; needs a C++ compiler (clang or gcc)
+pytest                      # about 3 minutes; needs a C++ compiler (clang or gcc)
 ```
 
 On a GPU machine, also install the CuPy wheel that matches its CUDA version,
@@ -45,6 +49,11 @@ packedjit bench --data data/sf0.1 --suite planner --variants --out planner.csv  
 packedjit bench --data data/sf0.1 --suite levels --out levels.csv                # specialization matrix
 packedjit bench --data data/sf0.1 --suite reduce --variants --out reduce.csv     # atomics: thread vs warp vs block
 packedjit bench --data data/sf0.1 --suite cache --count 20 --out cache.csv       # E3
+packedjit bench --data data/sf0.1 --suite duckdb --variants --out duckdb.csv     # E2: DuckDB on the CPU
+packedjit bench --data data/sf0.1 --suite cudf --variants --out cudf.csv         # E2: cuDF on the GPU (if installed)
+packedjit report results/gpu-sf10-20261129-175603                               # every analysis table, from the CSVs
+python tools/ptx_stats.py --data data/sf0.1 --tpch q1 --acc index                # PTX counts (needs an NVPTX clang)
+scripts/inspect_gpu.sh data/sf10_tpch results/inspect                           # GPU machine: SASS, registers, Nsight
 ```
 
 `query`, `fuzz` and `bench` take `--backend`:
@@ -72,6 +81,10 @@ packedjit bench --data data/sf0.1 --suite cache --count 20 --out cache.csv      
 | `--const-args` | Pass WHERE constants as kernel arguments, so one compiled kernel serves many constants. | |
 | `--count` | Count the values each column unpacks (instrumentation). | |
 | `--reduce thread\|warp\|block` | How each thread's totals reach the result: an atomic per thread, per warp (after warp shuffles), or per block (after shared memory; default). | |
+| `--split each\|warp` | `each` (default): one test per stage. `warp`: stages share one test unless a separate test drops at least half of the warps that reached it; the planner's choice since the second GPU run. Needs `--plan`. | ① |
+| `--zone-check chunk\|row` | With `--zone`: test the zone map once per chunk and skip the chunk whole (default), or on every row (the loop of the first two GPU runs). | ⑤ |
+| `--narrow` | 32-bit row index, packed reads and packed comparisons where the catalog shows they fit; sums stay 64-bit. | ③ |
+| `--acc switch\|index` | GROUP BY totals: a `switch` on the group keeps them in registers (default); `index` is the old array indexed by group (local memory). | |
 
 Level B (a `switch` over pre-built unpackers) is not implemented.
 
@@ -96,12 +109,16 @@ depend on row order.
 | `packedjit/gpu.py` | CuPy runtime: NVRTC compile, cache, transfer, launch, CUDA-event timing. Ran on an RTX 5070 Ti Laptop GPU (SF 1). |
 | `packedjit/result.py` | Turn raw accumulators into rows; compare rows with DuckDB. |
 | `packedjit/engine.py` | Run one query or kernel on a chosen backend. |
-| `packedjit/fuzz.py` | Random-query tester (15 configurations per query, planner included). |
+| `packedjit/fuzz.py` | Random-query tester (20 configurations per query, planner included). |
 | `packedjit/variants.py` | Q6 variants: 1 to 5 filters, 1% to 90% pass rate (experiment E1). |
-| `packedjit/bench.py` | Experiment suites (levels, planner, reduce, cache) and CSV output. |
+| `packedjit/bench.py` | Experiment suites (levels, planner, reduce, cache, duckdb, cudf) and CSV output. |
+| `packedjit/baselines.py` | E2: the same queries in DuckDB (CPU) and cuDF (GPU); pandas stands in for cuDF in tests. |
+| `packedjit/report.py` | `packedjit report`: every analysis table from a results folder (medians, labelled derived). |
 | `packedjit/queries.py` | TPC-H queries 1 and 6. |
 | `prototype/` | The midterm planner prototype, its recorded outputs, and the hand-written GPU benchmark `benchmark_gpu.cu`. See `prototype/README.md`. |
 | `scripts/run_gpu.sh` | Everything to run on a GPU machine, in order. |
+| `scripts/inspect_gpu.sh` | GPU machine: SASS, registers and local memory of key kernels (from CuPy's NVRTC cache), Nsight Compute if allowed. |
+| `tools/ptx_stats.py` | Compile kernels to PTX with clang's NVPTX back end and count instructions, 64-bit operations and local memory. |
 | `scripts/greatlakes.sbatch` | Slurm job that runs `run_gpu.sh` on Great Lakes (untested). |
 | `tools/cuda_stub/` | Minimal CUDA declarations so clang can type-check CUDA code without the SDK. |
 | `tests/fake_cupy.py` | CuPy stand-in that runs `gpu.py`'s kernels on the CPU twin, for tests. |
@@ -122,10 +139,16 @@ strings are codes into a sorted dictionary.
   CUDA (clang's CUDA front end, `tests/test_cuda_syntax.py`).
 - The warp and block reductions: the twin runs them with one OS thread per
   CUDA thread and real barriers, at several block sizes.
+- With a clang that has the NVPTX target (Homebrew `llvm`), the PTX of the
+  kernels (`tests/test_ptx.py`): no local memory for GROUP BY totals, and
+  fewer 64-bit instructions per row with `--narrow`.
+- The E2 baselines' query translation (pandas in place of cuDF) and DuckDB
+  timing harness, against DuckDB's answers.
 
-On the GPU so far: correctness and one set of timings at SF 1, with the old
-per-thread atomics. Not yet: timings with the block reduction, SF 10, and
-`prototype/benchmark_gpu.cu`.
+On the GPU so far: correctness everywhere, timings at SF 1 (old atomics, then
+block reduction) and SF 10. Not yet: timings of grouped tests, 32-bit mode,
+the chunk loop and register group totals; E2 baselines; SASS and Nsight; and
+`prototype/benchmark_gpu.cu` (needs `g++-14` on the laptop).
 
 ## First run on a GPU
 

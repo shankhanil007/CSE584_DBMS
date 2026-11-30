@@ -1,4 +1,4 @@
-"""Command line: prepare / info / query / show-code / plan / variants / fuzz / bench."""
+"""Command line: prepare / info / query / show-code / plan / variants / fuzz / bench / report."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 
 import numpy as np
 
-from . import bench, codegen, data, engine, fuzz, planner, queries, result, sqlfront, variants
+from . import baselines, bench, codegen, report, data, engine, fuzz, planner, queries, result, sqlfront, variants
 from .catalog import DEFAULT_CHUNK_SHIFT, Catalog
 
 
@@ -22,7 +22,9 @@ def _sql(args) -> str:
 def _options(args) -> codegen.Options:
     return codegen.Options(args.level, args.encoded, args.late, args.const_args,
                            plan=args.plan, merge_ranges=args.merge, zone_skip=args.zone,
-                           count_unpacks=getattr(args, "count", False), reduce=args.reduce)
+                           count_unpacks=getattr(args, "count", False), reduce=args.reduce,
+                           split=args.split, acc=args.acc, narrow=args.narrow,
+                           zone_check=args.zone_check)
 
 
 def _add_query_args(p) -> None:
@@ -39,6 +41,16 @@ def _add_query_args(p) -> None:
                    help="planner filter order (rule 1); 'off' tests the whole WHERE at once")
     p.add_argument("--merge", action="store_true", help="one unsigned test per range (rule 2)")
     p.add_argument("--zone", action="store_true", help="skip chunks by their min/max (rule 5)")
+    p.add_argument("--split", choices=planner.SPLITS, default="each",
+                   help="each: one test per filter stage; warp: test stages together unless "
+                        "a separate test drops at least half of the warps")
+    p.add_argument("--zone-check", choices=codegen.ZONE_CHECKS, default="chunk",
+                   help="with --zone: test each chunk once and skip it whole (chunk), or test on every row "
+                        "(row, as in the first two GPU runs)")
+    p.add_argument("--narrow", action="store_true",
+                   help="32-bit row index and packed reads where the catalog shows they fit")
+    p.add_argument("--acc", choices=codegen.ACC_MODES, default="switch",
+                   help="GROUP BY totals: switch on the group (registers) or index by it (local memory)")
     p.add_argument("--reduce", choices=codegen.REDUCTIONS, default="block",
                    help="how thread totals reach the result: an atomic per thread, per warp "
                         "or per block (default)")
@@ -108,7 +120,7 @@ def cmd_plan(args) -> int:
     bound = sqlfront.bind(sql, cat)
     level, layout = args.level, codegen.layout_for(codegen.Options(args.level), args.layout)
     print(f"{cat.table}: {cat.n:,} rows in {cat.order} order, level {level}, layout {layout}")
-    chosen = planner.make_plan(bound, cat, args.order, level, layout, zone_skip=args.zone)
+    chosen = planner.make_plan(bound, cat, args.order, level, layout, zone_skip=args.zone, split=args.split)
     print(planner.describe(chosen))
     values = {s.col: cat.decode(s.col, "plain") for s in chosen.stages}
     alive = np.ones(cat.n, dtype=bool)
@@ -130,10 +142,13 @@ def cmd_plan(args) -> int:
           f"{'chunks skipped':>15}")
     rows = [("off (naive)", None)] + [(o, planner.make_plan(bound, cat, o, level, layout, zone_skip=args.zone))
                                        for o in planner.ORDERS]
+    rows.append(("warp, grouped", planner.make_plan(bound, cat, "warp", level, layout, zone_skip=args.zone,
+                                                    split="warp")))
     for name, plan in rows:
         zone = args.zone and plan is not None
         work = planner.simulate(bound, cat, plan, late if plan is not None else False, zone, level, layout)
-        order = " > ".join(plan.stage_columns) if plan is not None else "all columns, then filter"
+        order = (" > ".join(" + ".join(s.col for s in g) for g in plan.stage_groups())
+                 if plan is not None else "all columns, then filter")
         print(f"{name:<14}{order:<44}{work.values_per_row:>9.2f}{work.thread_bits_per_row:>16.2f}"
               f"{work.warp_bits_per_row:>14.2f}{work.chunks_skipped:>9,d}/{work.nchunks:,d}")
     return 0
@@ -162,6 +177,16 @@ def cmd_bench(args) -> int:
     print(f"data: {cat.n:,} rows in {cat.order} order; suite {args.suite}")
     if args.suite == "cache":
         records = bench.run_cache(cat, args.backend, args.count, args.seed)
+    elif args.suite in baselines.SYSTEMS:
+        queries_ = bench.query_set(cat, args.queries, args.variants, args.seed)
+        if args.suite == "duckdb":
+            records = baselines.run_duckdb(cat, queries_, args.repeats)
+        else:
+            cudf = baselines.import_cudf()
+            if cudf is None:
+                print("cudf is not installed (or cannot load); see NEXT_STEPS.md. Skipped.")
+                return 0
+            records = baselines.run_frames(cat, queries_, cudf, "cudf", args.repeats)
     else:
         configs = {"planner": bench.planner_configs, "reduce": bench.reduce_configs,
                    "levels": bench.default_configs}[args.suite]()
@@ -169,12 +194,17 @@ def cmd_bench(args) -> int:
         records = bench.run_matrix(cat, args.backend, queries_, configs, args.repeats,
                                    with_variants=args.variants, seed=args.seed)
     print(bench.format_table(records))
-    if args.backend == "twin":
+    if args.backend == "twin" and args.suite not in baselines.SYSTEMS:
         print("note: twin timings come from a CPU emulation and are not results")
     if args.out:
         bench.write_csv(records, args.out)
         print(f"wrote {args.out}")
     return 0 if all(r["correct"] for r in records) else 1
+
+
+def cmd_report(args) -> int:
+    print(report.report(args.folder), end="")
+    return 0
 
 
 def main(argv=None) -> int:
@@ -216,6 +246,8 @@ def main(argv=None) -> int:
     p.add_argument("--eager", dest="late", action="store_false",
                    help="unpack non-filter columns before the filters (default: late)")
     p.add_argument("--zone", action="store_true", help="include block skipping")
+    p.add_argument("--split", choices=planner.SPLITS, default="each",
+                   help="which stages share one test (for the plan described in full)")
     p.set_defaults(func=cmd_plan)
 
     p = sub.add_parser("variants", help="print the Q6 variants used by 'bench --variants'")
@@ -234,7 +266,8 @@ def main(argv=None) -> int:
     p.add_argument("--data", required=True)
     p.add_argument("--backend", choices=("twin", "cuda"), default="twin")
     p.add_argument("--suite", choices=bench.SUITES, default="levels",
-                   help="levels (Oct matrix), planner (E1 ablation), reduce (atomics), cache (E3)")
+                   help="levels (Oct matrix), planner (E1 ablation), reduce (atomics), cache (E3), "
+                        "duckdb and cudf (E2 baselines)")
     p.add_argument("--queries", nargs="+", choices=sorted(queries.TPCH))
     p.add_argument("--variants", action="store_true", help="add the Q6 variants (E1)")
     p.add_argument("--count", type=int, default=20, help="queries in the cache stream")
@@ -242,6 +275,10 @@ def main(argv=None) -> int:
     p.add_argument("--repeats", type=int, default=5)
     p.add_argument("--out", help="CSV file to write")
     p.set_defaults(func=cmd_bench)
+
+    p = sub.add_parser("report", help="analyse a results folder written by scripts/run_gpu.sh")
+    p.add_argument("folder")
+    p.set_defaults(func=cmd_report)
 
     args = parser.parse_args(argv)
     try:

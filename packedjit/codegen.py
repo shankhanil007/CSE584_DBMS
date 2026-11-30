@@ -27,6 +27,23 @@ Planner options (see planner.py for the five rules):
   the order the planner chooses.
 - merge_ranges: test ``lo <= x <= hi`` as one unsigned comparison.
 - zone_skip: skip a whole chunk when its min/max cannot pass a stage.
+  ``zone_check="chunk"`` (default) loops over chunks, each block taking
+  whole chunks, and tests the zone map once per chunk, so a skipped chunk
+  costs nothing. ``"row"`` is the loop of both GPU runs: a grid-stride loop
+  over rows that tests the row's chunk on every row (two zone-map loads and
+  two comparisons per row), which on sorted data at SF 10 made 13 of 31
+  queries 5-27% slower than no zone test, and helped only 6.
+- split: "each" gives every stage its own test; "warp" lets the planner put
+  consecutive stages into one test where a separate test would not drop
+  enough warps (planner.py, "Splitting stages"). A shared test reads its
+  columns first and combines the conditions with ``|``, not ``||``, so the
+  compiler does not turn it back into one branch per column.
+- narrow: do the per-row index arithmetic in 32 bits, and (level C) read
+  packed values as 32-bit words with a funnel shift, keeping packed codes
+  and packed comparisons in 32 bits. Sums stay 64-bit. The GPU has no 64-bit
+  integer ALU, so every 64-bit add, shift or compare costs two or more
+  instructions. Used only when the catalog shows every row index and bit
+  offset fits (rows x width < 2^32); otherwise the kernel stays 64-bit.
 - count_unpacks: count, per column, the values each thread unpacks, and add
   them to an extra ``cnt`` output. Instrumentation for the unpack counter.
 
@@ -63,6 +80,8 @@ from .sqlfront import Arith, BoolConst, BoundQuery, Cmp, Col, Const, Logic, Not
 LEVELS = ("P", "A", "C")
 PLANS = ("off",) + planner.ORDERS
 REDUCTIONS = ("thread", "warp", "block")
+ACC_MODES = ("switch", "index")
+ZONE_CHECKS = ("chunk", "row")
 WARP_MASK = "0xffffffffu"
 SHARED_LIMIT = 48 * 1024  # bytes of static shared memory a block may declare
 KERNEL_NAME = "packed_query"
@@ -96,6 +115,10 @@ class Options:
     zone_skip: bool = False
     count_unpacks: bool = False
     reduce: str = "block"  # "thread", "warp" or "block": see the module docstring
+    split: str = "each"  # "each" or "warp": which planner stages share one test
+    acc: str = "switch"  # "switch" or "index": how a row finds its group's totals
+    narrow: bool = False  # 32-bit row index and packed reads where the catalog shows they fit
+    zone_check: str = "chunk"  # "chunk" (once per chunk, skip it whole) or "row" (both GPU runs)
 
     def __post_init__(self):
         if self.level not in LEVELS:
@@ -108,6 +131,14 @@ class Options:
             raise ValueError("merge_ranges and zone_skip work on planner stages: set plan")
         if self.reduce not in REDUCTIONS:
             raise ValueError(f"reduce must be one of {REDUCTIONS}, got {self.reduce!r}")
+        if self.split not in planner.SPLITS:
+            raise ValueError(f"split must be one of {planner.SPLITS}, got {self.split!r}")
+        if self.zone_check not in ZONE_CHECKS:
+            raise ValueError(f"zone_check must be one of {ZONE_CHECKS}, got {self.zone_check!r}")
+        if self.acc not in ACC_MODES:
+            raise ValueError(f"acc must be one of {ACC_MODES}, got {self.acc!r}")
+        if self.plan == "off" and self.split != "each":
+            raise ValueError("split works on planner stages: set plan")
 
     @property
     def label(self) -> str:
@@ -117,8 +148,12 @@ class Options:
                                        (f"plan:{self.plan}", self.plan != "off"),
                                        ("merge", self.merge_ranges),
                                        ("zone", self.zone_skip),
+                                       ("zone:row", self.zone_skip and self.zone_check == "row"),
+                                       (f"split:{self.split}", self.split != "each"),
+                                       ("narrow", self.narrow),
                                        ("count", self.count_unpacks),
-                                       (f"red:{self.reduce}", self.reduce != "block")) if on]
+                                       (f"red:{self.reduce}", self.reduce != "block"),
+                                       (f"acc:{self.acc}", self.acc != "switch")) if on]
         return "+".join([self.level] + flags)
 
 
@@ -169,6 +204,27 @@ def uses_sync(source: str) -> bool:
     return "__shfl_down_sync" in source or "__syncthreads" in source
 
 
+def _lit32(value: int) -> str:
+    """An unsigned 32-bit literal when the value fits, else a 64-bit one.
+
+    Compared with a 32-bit packed code, a 64-bit literal promotes the code
+    to 64 bits, so a constant outside [0, 2^32) still compares correctly.
+    """
+    return f"{value}u" if 0 <= value < 2**32 else _lit(value)
+
+
+def narrow_fits(cat: Catalog, columns, level: str) -> bool:
+    """Can a kernel over these columns use 32-bit indices and bit offsets?
+
+    Row indices up to n plus one grid stride (at most 2^23 threads, see
+    gpu.py) must stay below 2^31, and at level C every bit offset
+    ``row * width`` below 2^32.
+    """
+    if cat.n + (1 << 23) >= 2**31:
+        return False
+    return level != "C" or all(cat.n * cat.column(c).width < 2**32 for c in columns)
+
+
 def _lit(value: int) -> str:
     if value == -(2**63):
         return "(-0x7fffffffffffffffLL - 1)"
@@ -184,6 +240,13 @@ class _Emitter:
         self.raw_used: set[str] = set()  # columns read as packed deltas
         self.val_used: set[str] = set()  # columns read as logical values
         self.consts: list[int] = []  # values of the k0, k1, ... arguments
+        self.narrow = False  # packed codes are 32-bit (set by generate)
+
+    def code_const(self, value: int) -> str:
+        """A constant compared with a packed code."""
+        if self.opt.const_args:
+            return self._const(value)
+        return _lit32(value) if self.narrow else _lit(value)
 
     def _const(self, value: int) -> str:
         if not self.opt.const_args:
@@ -219,12 +282,14 @@ class _Emitter:
             # range still compares correctly.
             self.raw_used.add(e.left.name)
             base = self.cat.column(e.left.name).base
-            return f"(r_{e.left.name} {e.op} {self._const(e.right.value - base)})"
+            return f"(r_{e.left.name} {e.op} {self.code_const(e.right.value - base)})"
         return f"({self.expr(e.left)} {e.op} {self._const(e.right.value)})"
 
 
-def _specialized_reader(name: str, width: int) -> str:
+def _specialized_reader(name: str, width: int, narrow: bool = False) -> str:
     """Level C: a reader with the column's width written in as a constant."""
+    if narrow:
+        return _narrow_reader(name, width)
     head = f"__device__ __forceinline__\nlong long get_{name}(const unsigned long long* data, long long i) {{\n"
     if width == 0:
         return head + "    return 0;  // width 0: every value equals the base\n}\n"
@@ -239,6 +304,29 @@ def _specialized_reader(name: str, width: int) -> str:
             "    const unsigned long long v = (data[word] >> sh) | ((data[word + 1] << 1) << (63 - sh));\n"
             f"    return (long long)(v & {mask});\n"
         )
+    return head + body + "}\n"
+
+
+def _narrow_reader(name: str, width: int) -> str:
+    """Level C, 32-bit: read the same little-endian bit stream as 32-bit words.
+
+    Bit ``b`` of the stream is bit ``b & 31`` of 32-bit word ``b >> 5`` (the
+    64-bit words are little-endian on the GPU and on the CPU twin). A value
+    of up to 32 bits spans at most two 32-bit words, joined by a funnel shift.
+    """
+    head = (f"__device__ __forceinline__\nunsigned int get_{name}(const unsigned long long* data, "
+            f"unsigned int i) {{\n")
+    if width == 0:
+        return head + "    return 0u;  // width 0: every value equals the base\n}\n"
+    mask = f"0x{(1 << width) - 1:x}u"
+    body = ("    const unsigned int* w = (const unsigned int*)data;\n"
+            f"    const unsigned int bit = i * {width}u;\n")
+    if 32 % width == 0:
+        body += f"    return (w[bit >> 5] >> (bit & 31)) & {mask};\n"
+    else:
+        body += ("    const unsigned int k = bit >> 5;\n"
+                 "    const unsigned long long pair = ((unsigned long long)w[k + 1] << 32) | w[k];\n"
+                 f"    return (unsigned int)(pair >> (bit & 31)) & {mask};\n")
     return head + body + "}\n"
 
 
@@ -261,8 +349,10 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
     plan = None
     if opt.plan != "off":
         plan = planner.make_plan(bound, cat, opt.plan, opt.level, layout_for(opt, layout),
-                                 clip=not opt.const_args, zone_skip=opt.zone_skip)
+                                 clip=not opt.const_args, zone_skip=opt.zone_skip, split=opt.split)
     columns = planner.kernel_columns(bound, plan)
+    narrow = opt.narrow and narrow_fits(cat, columns, opt.level)
+    em.narrow = narrow and opt.level == "C"
 
     # 1. Generate the text of every step in kernel order, recording which
     #    columns each step needs, packed ("raw") or as values.
@@ -281,8 +371,17 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
     else:
         if opt.zone_skip and plan.zone_columns:
             capture("zone", lambda: _zone_test(plan, em))
-        for stage in plan.stages:
-            capture("stage", lambda st=stage: _stage_fail(st, cat, opt, em))
+        for group in plan.stage_groups():
+            # One test per group: read every column of the group, then test
+            # them all at once. `|` keeps the compiler from short-circuiting.
+            parts, raw, val = [], set(), set()
+            for stage in group:
+                capture("stage", lambda st=stage: _stage_fail(st, cat, opt, em))
+                _, text, r, v = steps.pop()
+                parts.append(text)
+                raw |= r
+                val |= v
+            steps.append(("stage", " | ".join(parts), raw, val))
         if plan.residual is not None:
             capture("filter", lambda: em.expr(plan.residual))
 
@@ -319,11 +418,13 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
             col = cat.column(name)
             if opt.level == "C":
                 if (name in raw or name in val) and name not in declared_raw:
-                    lines.append(f"const long long r_{name} = get_{name}(d_{name}, i);")
+                    rtype = "unsigned int" if narrow else "long long"
+                    lines.append(f"const {rtype} r_{name} = get_{name}(d_{name}, i);")
                     lines += count(name)
                     declared_raw.add(name)
                 if name in val and name not in declared_val:
-                    lines.append(f"const long long v_{name} = r_{name} + {_lit(col.base)};")
+                    cast = "(long long)" if narrow else ""
+                    lines.append(f"const long long v_{name} = {cast}r_{name} + {_lit(col.base)};")
                     declared_val.add(name)
             elif (name in val or name in raw) and name not in declared_val:
                 if opt.level == "A":
@@ -338,11 +439,10 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
     loop: list[str] = []
     eager = not opt.late_unpack and not (plan is not None and plan.never)
     staged = set(plan.stage_columns) if plan is not None else set()
-    if plan is not None and opt.zone_skip:
-        for kind, text, _, _ in steps:
-            if kind == "zone":
-                loop.append("const long long zc = i >> chunk_shift;")
-                loop.append(f"if ({text}) continue;")
+    zone_text = next((text for kind, text, _, _ in steps if kind == "zone"), None)
+    if zone_text is not None and opt.zone_check == "row":
+        loop.append("const long long zc = i >> chunk_shift;")
+        loop.append(f"if ({zone_text}) continue;")
     if eager:
         early = [c for c in columns if c not in staged]
         loop += ensure(all_raw & set(early), all_val & set(early))
@@ -362,16 +462,43 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
     # Accumulate. `a` points at this row's group, in the thread's private
     # array or, for many groups, straight into the shared result.
     if local:
-        target = f"acc + {gid_expr} * {nslots}" if gid_expr else "acc"
-        loop.append(f"long long* a = {target};")
-        for s, slot in enumerate(bound.slots):
-            if slot.func == "count":
-                loop.append(f"a[{s}] += 1;")
-            elif slot.func == "sum":
-                loop.append(f"a[{s}] += {slot_exprs[s]};")
-            else:
-                op = "<" if slot.func == "min" else ">"
-                loop.append(f"{{ const long long e = {slot_exprs[s]}; if (e {op} a[{s}]) a[{s}] = e; }}")
+        def update(a: str, exprs: list) -> list[str]:
+            lines = []
+            for s, slot in enumerate(bound.slots):
+                if slot.func == "count":
+                    lines.append(f"{a}[{s}] += 1;")
+                elif slot.func == "sum":
+                    lines.append(f"{a}[{s}] += {exprs[s]};")
+                else:
+                    op = "<" if slot.func == "min" else ">"
+                    lines.append(f"if ({exprs[s]} {op} {a}[{s}]) {a}[{s}] = {exprs[s]};")
+            return lines
+
+        if gid_expr and opt.acc == "switch":
+            # Every index into acc is a constant, so the compiler can keep
+            # the totals in registers. Indexed by the run-time group number
+            # (acc == "index") the array lives in local memory (DRAM, cached).
+            names = [None if e is None else f"e{s}" for s, e in enumerate(slot_exprs)]
+            loop += [f"const long long {n} = {e};" for n, e in zip(names, slot_exprs) if n]
+            loop.append(f"switch ({gid_expr}) {{")
+            for g in range(ngroups):
+                loop.append(f"case {g}: {{")
+                loop += _indent(update(f"(acc + {g * nslots})", names), 1)
+                loop.append("    break;")
+                loop.append("}")
+            loop.append("}")
+        else:
+            # The kernels of both GPU runs (one group, or acc == "index").
+            target = f"acc + {gid_expr} * {nslots}" if gid_expr else "acc"
+            loop.append(f"long long* a = {target};")
+            for s, slot in enumerate(bound.slots):
+                if slot.func == "count":
+                    loop.append(f"a[{s}] += 1;")
+                elif slot.func == "sum":
+                    loop.append(f"a[{s}] += {slot_exprs[s]};")
+                else:
+                    op = "<" if slot.func == "min" else ">"
+                    loop.append(f"{{ const long long e = {slot_exprs[s]}; if (e {op} a[{s}]) a[{s}] = e; }}")
     else:
         target = f"out + {gid_expr} * {nslots}" if gid_expr else "out"
         loop.append(f"unsigned long long* o = {target};")
@@ -416,7 +543,7 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
     elif opt.level == "C":
         for name in columns:
             col = cat.column(name)
-            src += [f"// {name}: width {col.width}, base {col.base}", _specialized_reader(name, col.width)]
+            src += [f"// {name}: width {col.width}, base {col.base}", _specialized_reader(name, col.width, narrow)]
 
     arglist = ",\n        ".join(f"{p.ctype} {p.name}" for p in params)
     src += ['extern "C" __global__', f"void {KERNEL_NAME}({arglist}) {{"]
@@ -424,18 +551,39 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
     if local:
         total = ngroups * nslots
         body.append(f"long long acc[{total}];")
+        body.append("#pragma unroll")
         body.append(f"for (int g = 0; g < {ngroups}; ++g) {{")
         for s, slot in enumerate(bound.slots):
             body.append(f"    acc[g * {nslots} + {s}] = {_lit(slot_identity(slot.func))};")
         body.append("}")
     if opt.count_unpacks:
         body += [f"unsigned long long u_{name} = 0;" for name in columns]
-    body += [
-        "const long long stride = (long long)gridDim.x * blockDim.x;",
-        "for (long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {",
-        *_indent(loop, 1),
-        "}",
-    ]
+    if narrow:
+        loop_head = ["const unsigned int stride = gridDim.x * blockDim.x;  // 32-bit: n < 2^31 (catalog)",
+                     "for (unsigned int i = blockIdx.x * blockDim.x + threadIdx.x; i < (unsigned int)n; i += stride) {"]
+    else:
+        loop_head = ["const long long stride = (long long)gridDim.x * blockDim.x;",
+                     "for (long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += stride) {"]
+        if opt.narrow:
+            loop_head.insert(0, "// narrow requested, but the catalog shows 32 bits would not fit: 64-bit")
+    if zone_text is not None and opt.zone_check == "chunk":
+        # Each block takes whole chunks; its warps still cover 32 aligned,
+        # consecutive rows, as planner.simulate assumes.
+        t = "unsigned int" if narrow else "long long"
+        rows = f"(({t})1 << chunk_shift)"
+        loop_head = [f"const {t} nchunks = (({t})n + {rows} - 1) >> chunk_shift;",
+                     f"for ({t} zc = blockIdx.x; zc < nchunks; zc += gridDim.x) {{",
+                     f"    if ({zone_text}) continue;  // no row of this chunk can pass: skip it whole",
+                     f"    const {t} first = zc << chunk_shift;",
+                     f"    const {t} last = first + {rows} < ({t})n ? first + {rows} : ({t})n;",
+                     f"    for ({t} i = first + threadIdx.x; i < last; i += blockDim.x) {{"]
+        body += [*loop_head, *_indent(loop, 2), "    }", "}"]
+    else:
+        body += [
+            *loop_head,
+            *_indent(loop, 1),
+            "}",
+        ]
     if local:
         body += _reduction(bound, opt.reduce)
     if opt.count_unpacks:
@@ -534,17 +682,21 @@ def _stage_fail(stage: "planner.Stage", cat: Catalog, opt: Options, em: _Emitter
         x, shift = f"v_{stage.col}", 0
     lo = None if stage.lo is None else stage.lo - shift
     hi = None if stage.hi is None else stage.hi - shift
+    code32 = em.narrow and x.startswith("r_") and not opt.const_args
     if opt.merge_ranges and lo is not None and hi is not None:
+        if code32 and 0 <= lo < 2**32 and 0 <= hi - lo < 2**32:
+            return f"((unsigned int)({x} - {lo}u) > {hi - lo}u)"
         if opt.const_args:
             k_lo, k_span = em._const(lo), em._const(hi - lo)
             # A negative span (an empty range) must reject every row.
             return f"({k_span} < 0 || (unsigned long long)({x} - {k_lo}) > (unsigned long long){k_span})"
         return f"((unsigned long long)({x} - {_lit(lo)}) > {hi - lo}ull)"
     parts = []
+    bound_text = em.code_const if code32 else (lambda v: _bound_text(v, em))
     if lo is not None:
-        parts.append(f"{x} < {_bound_text(lo, em)}")
+        parts.append(f"{x} < {bound_text(lo)}")
     if hi is not None:
-        parts.append(f"{x} > {_bound_text(hi, em)}")
+        parts.append(f"{x} > {bound_text(hi)}")
     return "(" + " || ".join(parts) + ")"
 
 

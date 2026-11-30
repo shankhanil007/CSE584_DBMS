@@ -30,6 +30,26 @@ project proposal map onto this module and codegen.py as follows:
    actually rules out a chunk are checked; on TPC-H's own row order that is
    usually none, so the check costs nothing there.
 
+Splitting stages (``Options.split``), a refinement of rule 1 added after the
+second GPU run (SF 10, 2026-11-29):
+
+- ``each``  every stage is its own test: unpack, test, drop, then the next
+            column. This is what rules 1-5 did in both GPU runs.
+- ``warp``  consecutive stages are tested together (their columns are read
+            first, then one branch-free test) unless starting a new test
+            removes at least half of the warps that reached the current one
+            (``SPLIT_KEEP``). A separate test only saves reads when whole
+            warps drop out, while every test makes the next column's load
+            wait for the previous comparison. On the GPU, staging was about
+            13% slower than one test on unclustered rows, where nearly every
+            warp still needs every column, and faster on sorted rows, where
+            whole warps drop out. The 0.5 threshold is calibrated on that
+            run's 2-filter queries (one split decision each): splitting won
+            when at most 50% of warps still needed the second column and
+            lost when 90% or more did. This is the classic branching against
+            no-branching choice for conjunctions (Ross, "Selection conditions
+            in main memory", ACM TODS 2004), decided per warp from zone maps.
+
 Filters that are not a range on one column (OR, NOT, <>, column against
 column, arithmetic) stay in a *residual* predicate, tested after the stages.
 
@@ -52,6 +72,8 @@ from .numpy_ref import evaluate
 from .sqlfront import BoundQuery, Cmp, Col, Const, Logic, columns_of
 
 ORDERS = ("sql", "selectivity", "rank", "warp")
+SPLITS = ("each", "warp")
+SPLIT_KEEP = 0.5  # split only if at most this share of the group's warps reaches the next stage
 WARP = 32
 MAX_PERMUTE = 7  # exhaustive search over stage orders up to 7! = 5040
 
@@ -88,10 +110,22 @@ class Plan:
     est_thread_bits: float  # model estimate for this order, filters only
     est_warp_bits: float
     zone_columns: tuple[str, ...] = ()  # stages whose zone map rules out some chunk
+    groups: tuple[int, ...] = ()  # per stage, the test it belongs to (consecutive, from 0)
+    warp_reach: tuple[float, ...] = ()  # per stage, estimated share of warps that reach it
 
     @property
     def stage_columns(self) -> list[str]:
         return [s.col for s in self.stages]
+
+    def stage_groups(self) -> list[list[Stage]]:
+        """Stages in test order, consecutive stages of one test together."""
+        groups = self.groups or tuple(range(len(self.stages)))
+        out: list[list[Stage]] = []
+        for stage, g in zip(self.stages, groups):
+            if g == len(out):
+                out.append([])
+            out[g].append(stage)
+        return out
 
 
 def read_bits(cat: Catalog, name: str, level: str, layout: str | None = None) -> float:
@@ -160,21 +194,74 @@ def thread_cost(stages) -> float:
 
 
 def warp_cost(stages, sels: dict[str, np.ndarray], weights: np.ndarray,
-              zone_skip: bool = False) -> float:
-    """Expected bits per row for the filters, per warp, averaged over chunks."""
+              zone_skip: bool = False, groups=None) -> float:
+    """Expected bits per row for the filters, per warp, averaged over chunks.
+
+    With ``groups``, the stages of one test are read together: a warp that
+    reaches the test reads all of their columns.
+    """
     if not stages:
         return 0.0
+    groups = tuple(range(len(stages))) if groups is None else groups
     alive = np.ones_like(weights)
     total = np.zeros_like(weights)
-    for s in stages:
-        total += s.bits * warp_prob(alive)
+    reach = warp_prob(alive)
+    for k, s in enumerate(stages):
+        if k == 0 or groups[k] != groups[k - 1]:
+            reach = warp_prob(alive)
+        total += s.bits * reach
         alive = alive * sels[s.col]
     if zone_skip:
-        dead = np.zeros(weights.shape, dtype=bool)
-        for s in stages:
-            dead |= sels[s.col] <= 0.0
-        total[dead] = 0.0
+        total[_dead_chunks(stages, sels)] = 0.0
     return float((total * weights).sum() / weights.sum())
+
+
+def _dead_chunks(stages, sels: dict[str, np.ndarray]) -> np.ndarray:
+    dead = np.zeros(next(iter(sels.values())).shape, dtype=bool) if sels else np.zeros(0, dtype=bool)
+    for s in stages:
+        dead |= sels[s.col] <= 0.0
+    return dead
+
+
+def warp_reach(stages, sels: dict[str, np.ndarray], weights: np.ndarray,
+               zone_skip: bool = False) -> list[float]:
+    """Per stage, the estimated share of warps with a row still alive there.
+
+    A warp has to read a stage's column only if one of its 32 rows is still
+    alive. Chunks that block skipping drops never reach any stage.
+    """
+    if not stages:
+        return []
+    w = weights.astype(float).copy()
+    if zone_skip:
+        w[_dead_chunks(stages, sels)] = 0.0
+    if w.sum() <= 0:
+        return [0.0] * len(stages)
+    alive = np.ones_like(w)
+    out = []
+    for s in stages:
+        out.append(float((warp_prob(alive) * w).sum() / w.sum()))
+        alive = alive * sels[s.col]
+    return out
+
+
+def group_stages(reach: list[float], split: str = "each") -> tuple[int, ...]:
+    """Which stages share one test (see the module docstring, "Splitting stages").
+
+    ``each`` gives every stage its own test. ``warp`` starts a new test only
+    where at most ``SPLIT_KEEP`` of the warps that reached the current test
+    still reach the next stage, so the split drops at least half of them.
+    """
+    if split not in SPLITS:
+        raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
+    if split == "each":
+        return tuple(range(len(reach)))
+    groups, g, start = [], -1, 0.0
+    for k, r in enumerate(reach):
+        if k == 0 or (start > 0.0 and r <= SPLIT_KEEP * start):
+            g, start = g + 1, r
+        groups.append(g)
+    return tuple(groups)
 
 
 def _chunk_weights(cat: Catalog) -> np.ndarray:
@@ -184,8 +271,14 @@ def _chunk_weights(cat: Catalog) -> np.ndarray:
     return w
 
 
-def order_stages(stages: list[Stage], order: str, cat: Catalog, zone_skip: bool = False) -> list[Stage]:
-    """Put stages in the order the chosen rule prefers. Ties keep query order."""
+def order_stages(stages: list[Stage], order: str, cat: Catalog, zone_skip: bool = False,
+                 split: str = "each") -> list[Stage]:
+    """Put stages in the order the chosen rule prefers. Ties keep query order.
+
+    The ``warp`` order minimises the warp model's bits. With ``split="warp"``
+    each candidate order is costed with the tests it would be grouped into,
+    and of equally cheap orders the one with fewer tests wins.
+    """
     if order == "sql":
         return list(stages)
     if order == "selectivity":
@@ -196,24 +289,30 @@ def order_stages(stages: list[Stage], order: str, cat: Catalog, zone_skip: bool 
     if order == "warp":
         sels = {s.col: chunk_selectivity(s, cat) for s in stages}
         weights = _chunk_weights(cat)
-        best, best_cost = by_rank, warp_cost(by_rank, sels, weights, zone_skip)
+
+        def key(perm):
+            groups = group_stages(warp_reach(perm, sels, weights, zone_skip), split)
+            return warp_cost(perm, sels, weights, zone_skip, groups), groups[-1] + 1
+
+        best, (best_cost, best_tests) = by_rank, key(by_rank)
         if len(stages) <= MAX_PERMUTE:
             for perm in itertools.permutations(by_rank):
-                cost = warp_cost(perm, sels, weights, zone_skip)
-                if cost < best_cost - 1e-12:
-                    best, best_cost = list(perm), cost
+                cost, tests = key(perm)
+                if cost < best_cost - 1e-12 or (abs(cost - best_cost) <= 1e-12 and tests < best_tests):
+                    best, best_cost, best_tests = list(perm), cost, tests
         return best
     raise ValueError(f"order must be one of {ORDERS}, got {order!r}")
 
 
 def make_plan(bound: BoundQuery, cat: Catalog, order: str = "warp", level: str = "C",
-              layout: str | None = None, clip: bool = True, zone_skip: bool = False) -> Plan:
+              layout: str | None = None, clip: bool = True, zone_skip: bool = False,
+              split: str = "each") -> Plan:
     """Split the WHERE clause into ordered range stages and a residual.
 
     ``clip`` lets the catalog remove bounds every value already satisfies.
     It is turned off when constants are kernel arguments, so that the kernel
     text depends only on the query's shape and one kernel serves any
-    constants.
+    constants. ``split`` decides which stages share one test.
     """
     if order not in ORDERS:
         raise ValueError(f"order must be one of {ORDERS}, got {order!r}")
@@ -249,15 +348,18 @@ def make_plan(bound: BoundQuery, cat: Catalog, order: str = "warp", level: str =
         # the same shape for any constants, and the test itself rejects every row.
         stages.append(Stage(name, lo, hi, sel, read_bits(cat, name, level, layout)))
 
-    stages = order_stages(stages, order, cat, zone_skip)
+    stages = order_stages(stages, order, cat, zone_skip, split)
     res = None if not residual else residual[0] if len(residual) == 1 else Logic("and", tuple(residual))
     sels = {s.col: chunk_selectivity(s, cat) for s in stages}
     # Without clipping the kernel must work for any constants, so it checks
     # every stage's zone map; otherwise only those that rule out a chunk.
     zone_cols = tuple(s.col for s in stages if not clip or not _zone_ok(s, cat).all())
+    weights = _chunk_weights(cat)
+    reach = warp_reach(stages, sels, weights, zone_skip)
+    groups = group_stages(reach, split)
     return Plan(order, tuple(stages), res, never, tuple(always_true),
-                thread_cost(stages), warp_cost(stages, sels, _chunk_weights(cat), zone_skip),
-                zone_cols)
+                thread_cost(stages), warp_cost(stages, sels, weights, zone_skip, groups),
+                zone_cols, groups, tuple(reach))
 
 
 # -- what a kernel reads ---------------------------------------------------------
@@ -384,13 +486,14 @@ def simulate(bound: BoundQuery, cat: Catalog, plan: Plan | None, late_unpack: bo
             alive &= np.repeat(chunk_ok, 1 << cat.chunk_shift)[:n]
         if not late_unpack:
             read([c for c in cols if c not in plan.stage_columns], alive)
-        for s in plan.stages:
-            read([s.col], alive)
-            v = value(s.col)
-            if s.lo is not None:
-                alive &= v >= s.lo
-            if s.hi is not None:
-                alive &= v <= s.hi
+        for group in plan.stage_groups():
+            read([s.col for s in group], alive)  # one test reads all of its columns first
+            for s in group:
+                v = value(s.col)
+                if s.lo is not None:
+                    alive &= v >= s.lo
+                if s.hi is not None:
+                    alive &= v <= s.hi
         if plan.residual is not None:
             rcols = columns_of(plan.residual)
             read(rcols, alive)
@@ -404,10 +507,14 @@ def describe(plan: Plan) -> str:
     lines = [f"order: {plan.order}"]
     if plan.never:
         lines.append("no row can pass: a filter's range lies outside the column's min/max")
-    for i, s in enumerate(plan.stages, 1):
+    groups = plan.groups or tuple(range(len(plan.stages)))
+    reach = plan.warp_reach or (None,) * len(plan.stages)
+    for i, (s, g, r) in enumerate(zip(plan.stages, groups, reach), 1):
         lo = "-inf" if s.lo is None else s.lo
         hi = "+inf" if s.hi is None else s.hi
-        lines.append(f"stage {i}: {s.col} in [{lo}, {hi}]  est. pass {s.est_sel:.2%}  {s.bits:g} bits")
+        warps = "" if r is None else f"  warps reaching {r:.0%}"
+        lines.append(f"stage {i}: {s.col} in [{lo}, {hi}]  est. pass {s.est_sel:.2%}  {s.bits:g} bits"
+                     f"  test {g + 1}{warps}")
     if plan.always_true:
         lines.append("dropped (always true by min/max): " + ", ".join(plan.always_true))
     if plan.residual is not None:

@@ -1,6 +1,6 @@
 """Experiment harness and CSV output.
 
-Four suites:
+Six suites:
 
 - ``levels``   the October matrix: plain against levels A and C, with the
                encoded-predicate, late-unpack and const-args flags.
@@ -15,6 +15,13 @@ Four suites:
                constants, run with no kernel cache, with a cache keyed by
                kernel source, and with the cache plus constants passed as
                kernel arguments.
+- ``duckdb``   experiment E2: the same queries in DuckDB on the CPU
+               (baselines.py).
+- ``cudf``     experiment E2: the same queries in cuDF on the GPU, if it is
+               installed (baselines.py).
+
+Timing on the GPU follows the proposal: 5 warm-up launches (the first also
+copies the columns to the device), then the timed repeats; report the median.
 
 Every record of the matrix suites (levels, planner, reduce) carries the exact unpack counts
 from planner.simulate (values and bits read per row, per thread and per
@@ -31,14 +38,16 @@ import statistics
 import time
 from dataclasses import dataclass
 
-from . import codegen, data, engine, planner, queries, result, sqlfront, twin, variants
+from . import baselines, codegen, data, engine, planner, queries, result, sqlfront, twin, variants
 from .catalog import Catalog
 from .codegen import Options
 
-SUITES = ("levels", "planner", "reduce", "cache")
+SUITES = ("levels", "planner", "reduce", "cache", "duckdb", "cudf")
+WARMUP = 5
 
 FIELDS = ["query", "backend", "data_order", "config", "level", "layout", "encoded_predicates",
-          "late_unpack", "const_args", "plan", "merge_ranges", "zone_skip", "reduce", "stage_order",
+          "late_unpack", "const_args", "plan", "merge_ranges", "zone_skip", "reduce", "split", "narrow",
+          "acc", "stage_order", "tests",
           "rows", "pass_rate", "values_per_row", "thread_bits_per_row", "warp_bits_per_row",
           "chunks_skipped_pct", "codegen_ms", "compile_ms", "run_ms_min", "run_ms_median",
           "repeats", "data_bytes", "signature", "correct"]
@@ -73,6 +82,12 @@ def default_configs() -> list[Config]:
         Config(opt("C", late_unpack=True)),
         Config(opt("C", encoded_predicates=True, late_unpack=True)),
         Config(opt("C", encoded_predicates=True, late_unpack=True, const_args=True)),
+        # Added after the second GPU run: 32-bit arithmetic, and GROUP BY
+        # totals indexed by group (the old code) against the new switch.
+        Config(opt("P", narrow=True)),
+        Config(opt("C", narrow=True)),
+        Config(opt("C", encoded_predicates=True, late_unpack=True, narrow=True)),
+        Config(opt("C", acc="index")),
     ]
 
 
@@ -92,6 +107,16 @@ def planner_configs() -> list[Config]:
         Config(Options("C", True, True, plan="warp", merge_ranges=True)),  # + rule 2
         Config(Options("C", True, **every)),  # + rule 5: all five
         Config(Options("A", **every), "uniform"),  # all rules, encoding read at run time
+        # Added after the second GPU run (SF 10): tests grouped where a split
+        # would not drop half the warps, and 32-bit arithmetic. Every config
+        # with zone skipping above now tests the zone map once per chunk;
+        # "zone:row" keeps the per-row test of the earlier runs.
+        Config(Options("C", True, zone_check="row", **every)),  # exactly the all-rules kernel of both GPU runs
+        Config(Options("C", True, split="warp", **every)),  # the planner's choice now
+        Config(Options("C", True, split="warp", narrow=True, **every)),  # + 32-bit
+        Config(Options("C", narrow=True)),  # naive packed, 32-bit
+        Config(Options("P", narrow=True)),  # plain, 32-bit index
+        Config(Options("A", split="warp", **every), "uniform"),  # specialization with the new planner
     ]
 
 
@@ -117,7 +142,7 @@ def _measure(backend: str, kernel, bound, cat, layout, repeats: int):
     if backend == "cuda":
         gpu = engine.gpu_runtime()
         compile_s = gpu.compile_seconds(kernel)
-        gpu.run(kernel, bound, cat, layout)  # warm-up: transfers columns, first launch
+        gpu.run(kernel, bound, cat, layout, repeats=WARMUP)  # warm-up: transfers columns, first launches
         raw, runs = gpu.run(kernel, bound, cat, layout, repeats=repeats)
         return raw, compile_s, runs
     raise ValueError(f"bench backend must be 'twin' or 'cuda', got {backend!r}")
@@ -152,7 +177,8 @@ def run_matrix(cat: Catalog, backend: str = "twin", query_names=None, configs=No
                 rows = result.finalize(bound, raw, cat)
                 work = planner.simulate(bound, cat, kernel.plan, opt.late_unpack, opt.zone_skip,
                                         opt.level, layout)
-                stage_order = ">".join(kernel.plan.stage_columns) if kernel.plan else ""
+                stage_order = (">".join("+".join(s.col for s in g) for g in kernel.plan.stage_groups())
+                               if kernel.plan else "")
                 records.append({
                     "query": name,
                     "backend": backend,
@@ -167,7 +193,12 @@ def run_matrix(cat: Catalog, backend: str = "twin", query_names=None, configs=No
                     "merge_ranges": int(opt.merge_ranges),
                     "zone_skip": int(opt.zone_skip),
                     "reduce": opt.reduce,
+                    "split": opt.split,
+                    "narrow": int(opt.narrow and "for (unsigned int i" in kernel.source),
+                    "acc": opt.acc,
                     "stage_order": stage_order,
+                    "tests": (kernel.plan.groups[-1] + 1 if kernel.plan and kernel.plan.groups
+                              else len(kernel.plan.stages) if kernel.plan else ""),
                     "rows": cat.n,
                     "pass_rate": round(work.passed / cat.n, 6) if cat.n else 0.0,
                     "values_per_row": round(work.values_per_row, 4),
@@ -275,7 +306,10 @@ def break_even_runs(compile_ms: float, run_ms: float, other_compile_ms: float,
 
 
 def write_csv(records: list[dict], path) -> None:
-    fields = CACHE_FIELDS if records and "mode" in records[0] else FIELDS
+    if records and "system" in records[0]:
+        fields = baselines.FIELDS
+    else:
+        fields = CACHE_FIELDS if records and "mode" in records[0] else FIELDS
     with open(path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
@@ -283,6 +317,8 @@ def write_csv(records: list[dict], path) -> None:
 
 
 def format_table(records: list[dict]) -> str:
+    if records and "system" in records[0]:
+        return baselines.format_table(records)
     if records and "mode" in records[0]:
         return format_cache_table(records)
     header = (f"{'query':<16}{'config':<52}{'vals/row':>9}{'bits/thr':>9}{'bits/warp':>10}"

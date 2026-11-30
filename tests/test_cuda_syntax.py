@@ -56,6 +56,9 @@ KERNEL_OPTIONS = [
     Options("A", plan="selectivity", zone_skip=True, local_limit=0),
     Options("C", True, True, reduce="thread"),
     Options("C", True, True, reduce="warp"),
+    Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True, split="warp", narrow=True),
+    Options("P", narrow=True, acc="index"),
+    Options("A", late_unpack=True, plan="rank", split="warp", narrow=True),
 ]
 
 

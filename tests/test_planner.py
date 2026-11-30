@@ -137,7 +137,9 @@ def test_planned_kernels_match_duckdb(cat, duck, level, order):
                 "select l_returnflag, count(*), sum(l_tax) from lineitem where l_quantity between 10 and 40 "
                 "and (l_shipmode = 'AIR' or l_discount > 0.05) group by l_returnflag"):
         for opt in (Options(level, enc, True, plan=order, merge_ranges=True, zone_skip=True),
-                    Options(level, False, False, True, plan=order, merge_ranges=True, local_limit=0)):
+                    Options(level, False, False, True, plan=order, merge_ranges=True, local_limit=0),
+                    Options(level, enc, True, plan=order, merge_ranges=True, zone_skip=True, split="warp"),
+                    Options(level, False, False, True, plan=order, split="warp")):
             bound, rows = engine.run_query(sql, cat, "twin", opt, "chunked" if level == "A" else None)
             assert result.rows_match(bound, rows, duck.execute(sql).fetchall()), (sql, opt.label)
 
@@ -152,6 +154,11 @@ COUNT_CONFIGS = [
     Options("C", True, False, plan="rank", merge_ranges=True),
     Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True),
     Options("A", late_unpack=True, plan="selectivity", zone_skip=True),
+    Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True, split="warp"),
+    Options("C", True, False, plan="sql", merge_ranges=True, split="warp"),
+    Options("P", late_unpack=True, plan="warp", split="warp"),
+    Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True, zone_check="row"),
+    Options("A", late_unpack=True, plan="sql", zone_skip=True, split="warp", narrow=True),
 ]
 
 
@@ -200,3 +207,94 @@ def test_sorted_data_keeps_the_warp_saving_and_skips_chunks(cat, sorted_cat):
     assert srt.chunks_skipped > 0.6 * srt.nchunks
     assert srt.warp_bits_per_row < 0.5 * tpch.warp_bits_per_row
     assert srt.passed == tpch.passed
+
+
+# -- splitting stages into tests -----------------------------------------------
+
+
+def test_group_stages_splits_only_where_half_the_warps_drop_out():
+    assert planner.group_stages([1.0, 0.97, 0.73], "warp") == (0, 0, 0)  # shuffled Q6
+    assert planner.group_stages([1.0, 0.15, 0.15], "warp") == (0, 1, 1)  # sorted Q6
+    assert planner.group_stages([1.0, 0.5, 0.5], "warp") == (0, 1, 1)  # exactly half: split
+    assert planner.group_stages([1.0, 0.6, 0.29, 0.28], "warp") == (0, 0, 1, 1)  # relative to the test's start
+    assert planner.group_stages([1.0, 0.97, 0.73], "each") == (0, 1, 2)
+    assert planner.group_stages([0.0, 0.0], "warp") == (0, 0)  # nothing alive: nothing to split
+    with pytest.raises(ValueError):
+        planner.group_stages([1.0], "never")
+
+
+def test_grouping_follows_row_order(cat, sorted_cat):
+    # TPC-H order: almost every warp needs every filter column, so one test.
+    shuffled_like = plan_for(Q6, cat, split="warp")
+    assert shuffled_like.groups == (0, 0, 0)
+    # Sorted by ship date: testing ship date alone drops 85% of the warps.
+    srt = plan_for(Q6, sorted_cat, split="warp")
+    assert srt.stage_columns[0] == "l_shipdate" and srt.groups == (0, 1, 1)
+    # With block skipping the dead chunks never reach a test; the rest pass.
+    assert plan_for(Q6, sorted_cat, split="warp", zone_skip=True).groups == (0, 0, 0)
+    # The default keeps one test per stage, as in both GPU runs.
+    assert plan_for(Q6, sorted_cat).groups == (0, 1, 2)
+
+
+def test_grouped_kernel_reads_a_test_s_columns_then_branches_once(cat, sorted_cat):
+    opt = Options("C", True, True, plan="warp", merge_ranges=True, split="warp")
+    for c, tests in ((cat, 1), (sorted_cat, 2)):
+        src = codegen.generate(sqlfront.bind(Q6, c), c, opt).source
+        body = src.split("for (long long i")[1].split("long long* a")[0].splitlines()
+        assert sum("continue;" in line for line in body) == tests
+        last_test = max(i for i, line in enumerate(body) if "continue;" in line)
+        filter_reads = [i for i, line in enumerate(body)
+                        if "= get_l_" in line and "extendedprice" not in line]
+        assert len(filter_reads) == 3 and max(filter_reads) < last_test
+        assert " || " not in "\n".join(l for l in body if "continue;" in l and " | " in l)
+
+
+def test_grouping_never_reads_more_per_warp_than_one_test(cat, sorted_cat):
+    # A shared test reads its columns for every warp that reaches it, so its
+    # per-warp bits can exceed a split plan's only by what the split saved,
+    # and never exceed the unplanned kernel with late unpacking.
+    from packedjit import variants
+    for c in (cat, sorted_cat):
+        for v in variants.q6_variants(c)[::3]:
+            bound = sqlfront.bind(v.sql, c)
+            plan = planner.make_plan(bound, c, "warp", split="warp")
+            grouped = planner.simulate(bound, c, plan, True)
+            fused = planner.simulate(bound, c, None, True)
+            assert grouped.warp_bits_per_row <= fused.warp_bits_per_row + 1e-9, v.name
+
+
+# -- block skipping, once per chunk ----------------------------------------------
+
+
+def test_chunk_loop_skips_whole_chunks_at_any_launch_size(sorted_cat):
+    c = sorted_cat
+    for sql in (Q6, queries.TPCH_Q1, "select count(*), min(l_tax) from lineitem "
+                "where l_shipdate between date '1995-03-01' and date '1995-03-20' and l_quantity > 10"):
+        bound = sqlfront.bind(sql, c)
+        expected = planner.simulate(bound, c, None, False)
+        for opt in (Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True, count_unpacks=True),
+                    Options("C", True, True, plan="warp", zone_skip=True, split="warp", narrow=True,
+                            count_unpacks=True, reduce="thread")):
+            kernel = codegen.generate(bound, c, opt)
+            assert "for (long long zc" in kernel.source or "for (unsigned int zc" in kernel.source
+            work = planner.simulate(bound, c, kernel.plan, True, True)
+            want = None
+            for grid, block in ((1, 32), (3, 96), (7, 64)) if kernel.synchronizes else ((1, 1), (3, 5), (9, 13)):
+                counts = np.zeros(len(kernel.columns), dtype=np.uint64)
+                raw = twin.run(kernel, bound, c, grid=grid, block=block, counters=counts)
+                assert dict(zip(kernel.columns, counts.tolist())) == work.reads, (sql, grid, block)
+                want = raw if want is None else want
+                np.testing.assert_array_equal(raw, want)
+            from packedjit import numpy_ref
+            np.testing.assert_array_equal(want, numpy_ref.execute(bound, c))
+        assert expected.passed == work.passed
+
+
+def test_row_zone_check_is_the_old_loop(sorted_cat):
+    bound = sqlfront.bind(Q6, sorted_cat)
+    old = codegen.generate(bound, sorted_cat, Options("C", **ALL_RULES, zone_check="row")).source
+    new = codegen.generate(bound, sorted_cat, Options("C", **ALL_RULES)).source
+    assert "const long long zc = i >> chunk_shift;" in old and "nchunks" not in old
+    assert "nchunks" in new and "i >> chunk_shift" not in new
+    with pytest.raises(ValueError):
+        Options("C", **ALL_RULES, zone_check="block")

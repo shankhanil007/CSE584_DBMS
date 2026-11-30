@@ -38,6 +38,13 @@ CONFIGS: list[tuple[codegen.Options, str | None]] = [
     (codegen.Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True,
                      count_unpacks=True), None),
     (codegen.Options("C", True, True, True, plan="warp", merge_ranges=True, zone_skip=True), None),
+    # Grouped tests (split="warp"), 32-bit kernels, and GROUP BY totals indexed by group.
+    (codegen.Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True, split="warp",
+                     narrow=True), None),
+    (codegen.Options("P", late_unpack=True, plan="sql", split="warp", narrow=True), None),
+    (codegen.Options("A", late_unpack=True, plan="rank", split="warp", narrow=True), "chunked"),
+    (codegen.Options("C", True, False, True, narrow=True, acc="index"), None),
+    (codegen.Options("C", True, True, plan="sql", zone_skip=True, zone_check="row"), None),
 ]
 
 

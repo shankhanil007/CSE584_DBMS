@@ -48,13 +48,14 @@ MINMAX_SQL = ("select l_shipmode, min(l_shipdate), max(l_extendedprice), sum(l_q
               "from lineitem where l_tax < 0.05 group by l_shipmode")
 
 
+@pytest.mark.parametrize("acc", codegen.ACC_MODES)
 @pytest.mark.parametrize("reduce", codegen.REDUCTIONS)
 @pytest.mark.parametrize("sql", [queries.TPCH_Q1, queries.TPCH_Q6, MINMAX_SQL], ids=["q1", "q6", "minmax"])
-def test_thread_count_does_not_change_the_answer(cat, sql, reduce):
+def test_thread_count_does_not_change_the_answer(cat, sql, reduce, acc):
     # The warp and block reductions run with one OS thread per CUDA thread
     # and real barriers, so the shuffles and shared memory run as written.
     bound = sqlfront.bind(sql, cat)
-    kernel = codegen.generate(bound, cat, Options("C", True, True, reduce=reduce))
+    kernel = codegen.generate(bound, cat, Options("C", True, True, reduce=reduce, acc=acc))
     expected = numpy_ref.execute(bound, cat)
     for grid, block in LAUNCHES[reduce]:
         np.testing.assert_array_equal(twin.run(kernel, bound, cat, grid=grid, block=block), expected)
@@ -187,5 +188,73 @@ def test_synthetic_columns_with_awkward_encodings(tmp_path):
     assert expected[:, 0].sum() > 100
     for param in all_configs():
         options, layout = param.values
-        kernel = codegen.generate(bound, cat, options)
-        np.testing.assert_array_equal(twin.run(kernel, bound, cat, layout), expected, err_msg=param.id)
+        for narrow in (False, True):
+            opt = Options(**{**options.__dict__, "narrow": narrow})
+            kernel = codegen.generate(bound, cat, opt)
+            np.testing.assert_array_equal(twin.run(kernel, bound, cat, layout), expected,
+                                          err_msg=f"{param.id} narrow={narrow}")
+    for opt in (Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True, split="warp", narrow=True),
+                Options("C", True, False, plan="sql", merge_ranges=True, narrow=True),
+                Options("C", True, True, True, plan="rank", merge_ranges=True, narrow=True)):
+        kernel = codegen.generate(bound, cat, opt)
+        assert "unsigned int get_wide" in kernel.source
+        np.testing.assert_array_equal(twin.run(kernel, bound, cat), expected, err_msg=opt.label)
+
+
+NARROW_SQL = [queries.TPCH_Q1, queries.TPCH_Q6, MINMAX_SQL,
+              # constants outside the packed range: a 32-bit code against a 64-bit literal
+              "select count(*), sum(l_quantity) from lineitem where l_quantity > -5 and l_discount < 0.5",
+              "select count(*) from lineitem where l_quantity >= 0 and l_quantity < 1"]
+
+
+@pytest.mark.parametrize("level", codegen.LEVELS)
+def test_narrow_kernels_match_duckdb(cat, duck, level):
+    enc = level == "C"
+    configs = [Options(level, enc, False, narrow=True),
+               Options(level, enc, True, plan="warp", merge_ranges=True, zone_skip=True, split="warp", narrow=True),
+               Options(level, False, True, True, plan="sql", merge_ranges=True, narrow=True),
+               Options(level, enc, False, plan="rank", narrow=True, reduce="thread", local_limit=0)]
+    for sql in NARROW_SQL:
+        for opt in configs:
+            bound, rows = engine.run_query(sql, cat, "twin", opt, "chunked" if level == "A" else None)
+            assert result.rows_match(bound, rows, duck.execute(sql).fetchall()), (sql, opt.label)
+
+
+def test_narrow_code_and_fallback(cat, monkeypatch):
+    bound = sqlfront.bind(queries.TPCH_Q6, cat)
+    opt = Options("C", True, True, plan="warp", merge_ranges=True, narrow=True)
+    src = codegen.generate(bound, cat, opt).source
+    assert "for (unsigned int i" in src and "const unsigned int r_l_shipdate" in src
+    assert "((unsigned int)(r_l_discount - 5u) > 2u)" in src  # packed test in 32 bits
+    assert "v_l_extendedprice * v_l_discount" in src and "long long acc[" in src  # sums stay 64-bit
+    assert codegen.narrow_fits(cat, ["l_orderkey"], "C")
+    monkeypatch.setattr(codegen, "narrow_fits", lambda *a: False)
+    src = codegen.generate(bound, cat, opt).source
+    assert "for (long long i" in src and "would not fit" in src and "unsigned int get_" not in src
+
+
+def test_narrow_fits_bounds():
+    class Col:
+        def __init__(self, width):
+            self.width = width
+
+    class Cat:
+        def __init__(self, n, width):
+            self.n, self._w = n, width
+
+        def column(self, name):
+            return Col(self._w)
+
+    assert codegen.narrow_fits(Cat(60_000_000, 26), ["x"], "C")  # TPC-H SF 10, l_orderkey
+    assert not codegen.narrow_fits(Cat(200_000_000, 26), ["x"], "C")  # 5.2e9 bits
+    assert codegen.narrow_fits(Cat(200_000_000, 26), ["x"], "P")  # only the index matters
+    assert not codegen.narrow_fits(Cat(2**31 - 100, 1), ["x"], "P")
+
+
+def test_group_switch_keeps_constant_indices(cat):
+    bound = sqlfront.bind(queries.TPCH_Q1, cat)
+    src = codegen.generate(bound, cat, Options("C")).source
+    loop = src.split("for (long long i")[1].split("// Combine")[0]
+    assert "switch (" in loop and "acc + 6)[1] += e1;" in loop and "acc + (" not in loop
+    old = codegen.generate(bound, cat, Options("C", acc="index")).source
+    assert "long long* a = acc + " in old and "switch (" not in old

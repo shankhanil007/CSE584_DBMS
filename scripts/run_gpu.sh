@@ -10,12 +10,16 @@
 # Order of work:
 #   1. environment report and the CPU test suite (must pass before anything else)
 #   2. TPC-H at the given scale factor in three row orders
-#   3. correctness on the GPU: Q6 plain and planned, Q1, 50 random queries
+#   3. correctness on the GPU: Q6 plain and planned (also grouped and 32-bit), Q1
+#      with every reduction and both ways of keeping group totals, 50 random queries
 #   4. experiments, after a GPU warm-up: planner report, E1 planner suite and the
 #      reduction suite with Q6 variants (all three orders), the October levels
-#      matrix, E3 kernel cache. gpu_state.csv logs clocks, temperature and power
-#      before and after every suite, so a slow suite can be explained.
-#   5. the midterm hand-written benchmark (prototype/benchmark_gpu.cu), if nvcc exists
+#      matrix, E3 kernel cache, E2 baselines (DuckDB; cuDF if installed).
+#      gpu_state.csv logs clocks before and after every suite, and gpu_trace.csv
+#      every 0.5 s while the experiments run, so a slow suite can be explained.
+#   5. inside the kernels: SASS, registers, local memory, Nsight Compute if it
+#      works (scripts/inspect_gpu.sh), on TPC-H order and sorted data
+#   6. the midterm hand-written benchmark (prototype/benchmark_gpu.cu), if nvcc exists
 #
 # Run it with the laptop plugged in: on battery the GPU runs at lower clocks.
 set -euo pipefail
@@ -59,13 +63,23 @@ D="data/sf${SF}_tpch"
 packedjit query --data "$D" --tpch q6 --backend cuda --check --level P
 packedjit query --data "$D" --tpch q6 --backend cuda --check --level C --encoded --late \
     --plan warp --merge --zone --count 2>&1 | tee "$OUT/q6_counts.txt"
+packedjit query --data "$D" --tpch q6 --backend cuda --check --level C --encoded --late \
+    --plan warp --merge --zone --split warp --narrow --count 2>&1 | tee "$OUT/q6_counts_grouped.txt"
 packedjit query --data "$D" --tpch q1 --backend cuda --check --level C --encoded --late --plan warp
 for R in thread warp block; do
-    packedjit query --data "$D" --tpch q1 --backend cuda --check --reduce "$R" > /dev/null
+    for A in switch index; do
+        packedjit query --data "$D" --tpch q1 --backend cuda --check --reduce "$R" --acc "$A" > /dev/null
+    done
 done
+packedjit query --data "$D" --tpch q1 --backend cuda --check --narrow > /dev/null
 packedjit fuzz --data "$D" --backend cuda --count 50 --seed 1 | tee "$OUT/fuzz.txt"
 
 step "4. experiments"
+# A clock trace while the experiments run (gpu_state.csv only samples between suites).
+nvidia-smi --query-gpu=timestamp,pstate,clocks.sm,clocks.mem,temperature.gpu,power.draw,utilization.gpu \
+    --format=csv,noheader -lms 500 > "$OUT/gpu_trace.csv" 2>/dev/null &
+TRACE=$!
+trap 'kill $TRACE 2>/dev/null' EXIT
 # Keep the GPU busy for 15 s first, so the first suite does not start at idle
 # clocks (in the first SF 1 run the first suite was about 2.5x slower than the rest).
 gpu_state "before warm-up"
@@ -96,18 +110,40 @@ gpu_state "before cache"
 packedjit bench --data "data/sf${SF}_tpch" --backend cuda --suite cache --count 50 \
     --out "$OUT/cache.csv" | tee "$OUT/cache.txt"
 gpu_state "after cache"
+# E2: the same queries in existing systems. DuckDB uses every CPU thread.
+packedjit bench --data "data/sf${SF}_tpch" --suite duckdb --variants --repeats 25 \
+    --out "$OUT/duckdb.csv" | tee "$OUT/duckdb.txt"
+gpu_state "before cudf"
+packedjit bench --data "data/sf${SF}_tpch" --suite cudf --variants --repeats 25 \
+    --out "$OUT/cudf.csv" | tee "$OUT/cudf.txt"
+gpu_state "after cudf"
+kill $TRACE 2>/dev/null
 
-step "5. midterm hand-written benchmark"
+step "5. inside the kernels (SASS, registers, Nsight Compute if allowed)"
+for O in tpch sorted; do
+    scripts/inspect_gpu.sh "data/sf${SF}_${O}" "$OUT/inspect_${O}" || echo "inspection on ${O} incomplete"
+done
+
+step "6. midterm hand-written benchmark"
 if command -v nvcc >/dev/null; then
     (
         cd prototype
         python planner_and_packer.py
         python verify_prototype.py
+        # nvcc needs a host C++ compiler it supports. The second run failed
+        # because GCC 15 is newer than CUDA 12.8 accepts, so prefer an older
+        # g++ when one is installed (sudo apt install g++-14).
+        CCBIN=()
+        for C in g++-14 g++-13 g++-12; do
+            if command -v "$C" >/dev/null; then CCBIN=(-ccbin "$C"); break; fi
+        done
+        echo "nvcc host compiler: ${CCBIN[*]:-default ($(g++ --version | head -1))}"
         # An nvcc older than the GPU (for example CUDA 12.4 on an RTX 50-series)
         # cannot build native code for it. Fall back to PTX for compute 9.0,
         # which the driver compiles for the GPU when the program starts.
-        nvcc -O3 -arch=native benchmark_gpu.cu -o benchmark_gpu \
-            || nvcc -O3 -arch=compute_90 benchmark_gpu.cu -o benchmark_gpu
+        nvcc "${CCBIN[@]}" -O3 -arch=native benchmark_gpu.cu -o benchmark_gpu \
+            || nvcc "${CCBIN[@]}" -O3 -arch=compute_90 benchmark_gpu.cu -o benchmark_gpu \
+            || { echo "nvcc failed: if the errors are in /usr/include/c++/15, run 'sudo apt install g++-14' and rerun"; exit 1; }
         ./benchmark_gpu
     ) 2>&1 | tee "$OUT/prototype_benchmark.txt"  # 2>&1 keeps nvcc and run-time errors in the file
 else

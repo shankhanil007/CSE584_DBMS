@@ -41,7 +41,10 @@ SHIM = """\
 #define __forceinline__ inline __attribute__((always_inline))
 #define __shared__ static  // one block runs at a time, so one copy is enough
 struct twin_dim3 { unsigned int x, y, z; };
-static __thread twin_dim3 blockIdx, threadIdx;
+// blockIdx and threadIdx are hidden parameters of the kernel (see
+// twin_source), not thread-locals: on macOS every loaded library with
+// thread-locals takes one of 512 pthread keys, and a test run loads more
+// kernels than that.
 static twin_dim3 blockDim, gridDim;
 static inline unsigned long long atomicAdd(unsigned long long* p, unsigned long long v) {
     return __atomic_fetch_add(p, v, __ATOMIC_RELAXED);
@@ -81,17 +84,19 @@ static twin_barrier twin_warp_barriers[32];
 // shuffle's value while a slower lane still reads this one, and cannot get
 // two shuffles ahead because each shuffle waits for the whole warp.
 static long long twin_lanes[2][1024];
-static __thread int twin_turn;
+static int twin_turn[1024];  // per thread: which exchange slot its next shuffle uses
 static inline void __syncthreads() { twin_block_barrier.wait(); }
-static inline long long __shfl_down_sync(unsigned int mask, long long v, unsigned int d) {
-    (void)mask;  // generated kernels always use the full warp
-    const unsigned int t = threadIdx.x, lane = t & 31;
-    long long* slots = twin_lanes[twin_turn];
-    twin_turn ^= 1;
+static inline long long twin_shfl_down(unsigned int t, long long v, unsigned int d) {
+    const unsigned int lane = t & 31;
+    long long* slots = twin_lanes[twin_turn[t]];
+    twin_turn[t] ^= 1;
     slots[t] = v;
     twin_warp_barriers[t >> 5].wait();
     return lane + d < 32 ? slots[t + d] : v;  // a source lane past the warp: own value
 }
+// Expanded inside the kernel, where threadIdx is the kernel's own parameter.
+// The mask is ignored: generated kernels always shuffle across the full warp.
+#define __shfl_down_sync(mask, v, d) twin_shfl_down(threadIdx.x, (v), (d))
 """
 
 DRIVER_NAME = "twin_run"
@@ -104,27 +109,31 @@ def twin_source(kernel: codegen.Kernel) -> str:
     """The full C++ translation unit: shim, kernel, driver."""
     decl = ", ".join(f"{p.ctype} {p.name}" for p in kernel.params)
     call = ", ".join(p.name for p in kernel.params)
+    # The thread's indices become the kernel's first two parameters.
+    header = f"void {kernel.name}("
+    if kernel.source.count(header) != 1:
+        raise ValueError(f"expected one definition of {kernel.name} in the kernel source")
+    source = kernel.source.replace(header, f"{header}twin_dim3 blockIdx, twin_dim3 threadIdx, ")
     head = (f'extern "C" void {DRIVER_NAME}({decl}, int twin_grid, int twin_block) {{\n'
             "    gridDim = {(unsigned)twin_grid, 1, 1}; blockDim = {(unsigned)twin_block, 1, 1};\n")
     if not codegen.uses_sync(kernel.source):
         driver = head + (
             "    for (int b = 0; b < twin_grid; ++b)\n"
-            "        for (int t = 0; t < twin_block; ++t) {\n"
-            "            blockIdx = {(unsigned)b, 0, 0}; threadIdx = {(unsigned)t, 0, 0};\n"
-            f"            {kernel.name}({call});\n"
-            "        }\n"
+            "        for (int t = 0; t < twin_block; ++t)\n"
+            f"            {kernel.name}(twin_dim3{{(unsigned)b, 0, 0}}, twin_dim3{{(unsigned)t, 0, 0}}, {call});\n"
             "}\n"
         )
-        return SHIM + "\n" + kernel.source + "\n" + driver
+        return SHIM + "\n" + source + "\n" + driver
     # The arguments go through statics, so a plain pthread function can run the kernel.
     statics = "".join(f"static {p.ctype} twin_arg_{p.name};\n" for p in kernel.params)
     stored = "".join(f"    twin_arg_{p.name} = {p.name};\n" for p in kernel.params)
     worker = (
         "static void* twin_worker(void* index) {\n"
-        "    threadIdx = {(unsigned)(unsigned long)index, 0, 0}; twin_turn = 0;\n"
+        "    const unsigned t = (unsigned)(unsigned long)index;\n"
+        "    twin_turn[t] = 0;\n"
         "    for (unsigned b = 0; b < gridDim.x; ++b) {\n"
-        "        blockIdx = {b, 0, 0};\n"
-        f"        {kernel.name}({', '.join(f'twin_arg_{p.name}' for p in kernel.params)});\n"
+        f"        {kernel.name}(twin_dim3{{b, 0, 0}}, twin_dim3{{t, 0, 0}}, "
+        f"{', '.join(f'twin_arg_{p.name}' for p in kernel.params)});\n"
         "        twin_block_barrier.wait();  // the block is done before the next starts\n"
         "    }\n"
         "    return 0;\n"
@@ -135,11 +144,11 @@ def twin_source(kernel: codegen.Kernel) -> str:
         "    for (int w = 0; w < twin_block / 32; ++w) twin_warp_barriers[w].init(32);\n"
         "    pthread_t threads[1024];\n"
         "    for (int t = 0; t < twin_block; ++t)\n"
-        "        pthread_create(&threads[t], 0, twin_worker, (void*)(unsigned long)t);\n"
+        "        if (pthread_create(&threads[t], 0, twin_worker, (void*)(unsigned long)t) != 0) __builtin_trap();\n"
         "    for (int t = 0; t < twin_block; ++t) pthread_join(threads[t], 0);\n"
         "}\n"
     )
-    return (SHIM + COOPERATIVE_SHIM + "\n" + kernel.source + "\n" + statics + worker + driver)
+    return (SHIM + COOPERATIVE_SHIM + "\n" + source + "\n" + statics + worker + driver)
 
 
 def _dir() -> Path:
