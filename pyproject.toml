@@ -7,7 +7,7 @@ name = "packedjit"
 version = "0.1.0"
 description = "Query compiler that generates fused GPU kernels over bit-packed columns"
 requires-python = ">=3.10"
-dependencies = ["numpy", "duckdb", "sqlglot"]
+dependencies = ["numpy", "duckdb>=2.0.1", "sqlglot"]  # 2.0.1: the first DuckDB with Sirius as a core extension
 
 [project.optional-dependencies]
 dev = ["pytest", "pandas"]  # pandas stands in for cuDF in the E2 baseline tests

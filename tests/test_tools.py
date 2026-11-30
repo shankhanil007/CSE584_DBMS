@@ -156,3 +156,81 @@ def test_report_reads_a_results_folder(cat, tmp_path, capsys):
     assert cli.main(["report", str(tmp_path)]) == 0
     assert "## 5. Planner regret" in capsys.readouterr().out
     assert cli.main(["bench", "--data", str(cat.path), "--suite", "duckdb", "--repeats", "1"]) == 0
+
+
+def test_baseline_copies_follow_the_catalog_row_order(cat, sorted_cat):
+    import duckdb
+
+    from packedjit import baselines
+    for c, ordered in ((cat, False), (sorted_cat, True)):
+        con = duckdb.connect()
+        baselines._copy_lineitem(con, c)
+        dates = [r[0] for r in con.execute("select l_shipdate from lineitem").fetchall()]
+        assert len(dates) == c.n
+        assert (dates == sorted(dates)) == ordered
+        con.close()
+
+
+def test_sirius_harness_without_sirius(cat, tmp_path, monkeypatch):
+    # Sirius only loads on Linux with an NVIDIA GPU. With the extension
+    # statements removed, the same code path runs on plain DuckDB: copy,
+    # checkpoint, both pin modes, the CPU pass, and a query that fails.
+    from packedjit import baselines
+    monkeypatch.setattr(baselines, "SIRIUS_SETUP", [])
+    monkeypatch.delenv("SIRIUS_CONFIG_FILE", raising=False)
+    queries_ = bench.query_set(cat, ["q6", "q1"]) + [("bad", "select nosuchcolumn from lineitem")]
+    recs = baselines.run_sirius(cat, queries_, repeats=1, workdir=tmp_path)
+    systems = {}
+    for r in recs:
+        systems.setdefault(r["system"], []).append(r)
+    assert set(systems) == {"sirius", "sirius-raw", "sirius-cpu"}
+    for name in ("sirius", "sirius-raw"):
+        by_q = {r["query"]: r for r in systems[name]}
+        assert by_q["q6"]["correct"] and by_q["q1"]["correct"]
+        assert not by_q["bad"]["correct"] and by_q["bad"]["run_ms_median"] == ""
+        assert "failed on GPU" in by_q["bad"]["detail"]
+    assert "usage_limit_fraction" in (tmp_path / "sirius.yaml").read_text()
+    assert not list(tmp_path.glob("*.duckdb"))  # the pinned copy is deleted
+    cols = baselines.query_columns(cat, bench.query_set(cat, None, True))
+    assert len(cols) == 8 and "l_comment" not in cols and "l_orderkey" not in cols
+    assert "q6" in baselines.format_table(recs)
+
+
+def test_sirius_unavailable_is_reported(cat, tmp_path, monkeypatch):
+    from packedjit import baselines
+    monkeypatch.setattr(baselines, "SIRIUS_SETUP", ["load no_such_extension_here"])
+    with __import__("pytest").raises(baselines.SiriusUnavailable):
+        baselines.run_sirius(cat, bench.query_set(cat, ["q6"]), repeats=1, workdir=tmp_path)
+    assert cli.main(["bench", "--data", str(cat.path), "--suite", "sirius", "--queries", "q6",
+                     "--repeats", "1", "--workdir", str(tmp_path)]) == 0
+
+
+def test_endtoend_and_per_order_report(cat, sorted_cat, tmp_path, monkeypatch):
+    from packedjit import baselines, report
+    monkeypatch.setattr(baselines, "SIRIUS_SETUP", [])
+    for c, order in ((cat, "tpch"), (sorted_cat, "sorted")):
+        q = bench.query_set(c, ["q6"])
+        e2e = baselines.run_endtoend(c, q, bench.PLANNER_CHOICE, "twin", repeats=1)
+        assert e2e[0]["correct"] and e2e[0]["system"] == "endtoend" and e2e[0]["data_bytes"] > 0
+        bench.write_csv(e2e, tmp_path / f"endtoend_{order}.csv")
+        bench.write_csv(baselines.run_duckdb(c, q, repeats=1), tmp_path / f"duckdb_{order}.csv")
+        bench.write_csv(baselines.run_sirius(c, q, repeats=1, workdir=tmp_path / order),
+                        tmp_path / f"sirius_{order}.csv")
+        bench.write_csv(bench.run_matrix(c, "twin", ["q6"], [bench.Config(bench.PLANNER_CHOICE),
+                                                             bench.Config(codegen.Options("C"))], repeats=1),
+                        tmp_path / f"planner_{order}.csv")
+    text = report.report(tmp_path).split("## 9. E2 baselines")[1]
+    assert "### tpch" in text and "### sorted" in text
+    for name in ("ours (end to end)", "duckdb", "sirius", "sirius-raw", "sirius-cpu"):
+        assert name in text
+    assert "x the time of our planner kernel" in text
+
+
+def test_sirius_failed_pin_is_recorded(cat, tmp_path, monkeypatch):
+    from packedjit import baselines
+    monkeypatch.setattr(baselines, "SIRIUS_SETUP", [])
+    monkeypatch.setattr(baselines, "PIN_FAILS_FOR_TESTS", ["select * from no_such_table"])
+    recs = baselines.run_sirius(cat, bench.query_set(cat, ["q6"]), repeats=1, workdir=tmp_path)
+    pinned = [r for r in recs if r["system"] in ("sirius", "sirius-raw")]
+    assert len(pinned) == 2 and all("pin_table failed" in r["detail"] and not r["correct"] for r in pinned)
+    assert [r["correct"] for r in recs if r["system"] == "sirius-cpu"] == [1]

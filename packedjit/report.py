@@ -222,42 +222,72 @@ def cache(folder: Path) -> str:
     return table(["mode", "queries", "hits", "compile ms", "run ms", "total ms"], rows)
 
 
+def _system_files(folder: Path, order: str) -> dict:
+    """System name -> {query: record} for one row order (old runs: one file, TPC-H order)."""
+    out: dict[str, dict] = {}
+    for name in ("duckdb", "cudf", "sirius", "endtoend"):
+        recs = load(folder, f"{name}_{order}.csv") or (load(folder, f"{name}.csv") if order == "tpch" else [])
+        for r in recs:
+            out.setdefault(r["system"], {})[r["query"]] = r
+    return out
+
+
+def _ms(r) -> float | None:
+    return float(r["run_ms_median"]) if r and r.get("run_ms_median") not in ("", None) and r["correct"] == "1" else None
+
+
 def baselines_section(folder: Path) -> str:
-    ours = by_key(load(folder, "planner_tpch.csv"))
-    # Q1 is not in the planner suite; take its plain and packed times from levels.
-    for key, r in by_key(load(folder, "levels.csv")).items():
-        ours.setdefault(key, r)
-    systems = {}
-    for name in ("duckdb", "cudf"):
-        recs = load(folder, f"{name}.csv")
-        if recs:
-            systems[name] = {r["query"]: r for r in recs}
-    if not systems:
-        return "no duckdb.csv or cudf.csv"
-    queries = sorted({q for s in systems.values() for q in s})
-    best_cfgs = [c for c in (GROUPED_NARROW, GROUPED, EACH) if any((q, c) in ours for q in queries)]
-    rows = []
-    for q in queries:
-        row = [q]
-        for c in ("P/plain", NAIVE, best_cfgs[0] if best_cfgs else None):
-            row.append(med(ours[(q, c)]) if c and (q, c) in ours else "")
-        for name in ("duckdb", "cudf"):
-            r = systems.get(name, {}).get(q)
-            row.append(med(r) if r else "")
-        rows.append(row)
-    head = ["query", "ours plain", "ours packed", f"ours {best_cfgs[0].split('/')[0] if best_cfgs else '-'}",
-            "DuckDB (CPU)", "cuDF (GPU)"]
-    mem = []
-    for q in ("q6", "q1"):
-        p, c = ours.get((q, "P/plain")), ours.get((q, NAIVE))
-        cu = systems.get("cudf", {}).get(q)
-        if p and c:
-            mem.append(f"- {q} GPU data: plain {int(p['data_bytes']) / 2**20:.0f} MiB, packed "
-                       f"{int(c['data_bytes']) / 2**20:.0f} MiB"
-                       + (f", cuDF {int(cu['data_bytes']) / 2**20:.0f} MiB" if cu and cu["data_bytes"] else ""))
-    return ("Median ms, TPC-H row order. Ours: kernel time only (columns already on the GPU, compile "
-            "excluded; see section 8). DuckDB: all CPU threads, in-memory table. cuDF: default "
-            "allocator, generic DataFrame operations (not tuned).\n\n") + table(head, rows) + ("\n\n" + "\n".join(mem) if mem else "")
+    parts = ["Median ms. Ours (kernel): kernel time only, columns on the GPU, compile excluded. "
+             "Ours (end to end): SQL in, rows out, kernel cached. DuckDB: all CPU threads, in-memory "
+             "copy in the same row order. Sirius: lineitem pinned on the GPU, CPU fallback off "
+             "(sirius = its compression on, sirius-raw = off); sirius-cpu: same process, gpu_execution "
+             "off. cuDF: default allocator, generic DataFrame operations (not tuned)."]
+    found = False
+    for order in ORDERS:
+        systems = _system_files(folder, order)
+        if not systems:
+            continue
+        found = True
+        ours = by_key(load(folder, f"planner_{order}.csv"))
+        for key, r in by_key(load(folder, "levels.csv")).items():  # Q1 is only in levels
+            if order == "tpch":
+                ours.setdefault(key, r)
+        choice = next((c for c in (GROUPED_NARROW, GROUPED, EACH) if any(k[1] == c for k in ours)), None)
+        names = [n for n in ("endtoend", "duckdb", "sirius", "sirius-raw", "sirius-cpu", "cudf") if n in systems]
+        queries = sorted({q for sys_ in systems.values() for q in sys_})
+        rows = []
+        for q in queries:
+            mine = ours.get((q, choice)) or ours.get((q, NAIVE))
+            row = [q, med(ours[(q, "P/plain")]) if (q, "P/plain") in ours else "", med(mine) if mine else ""]
+            for n in names:
+                r = systems[n].get(q)
+                ms = _ms(r)
+                row.append(ms if ms is not None else ("failed" if r else ""))
+            rows.append(row)
+        head = ["query", "ours plain (kernel)", "ours planner (kernel)"] + [
+            "ours (end to end)" if n == "endtoend" else n for n in names]
+        lines = [f"### {order}", "", table(head, rows), ""]
+        for n in names:
+            pairs = [(_ms(systems[n].get(q)), ours.get((q, choice))) for q in queries]
+            pairs = [(a, med(b)) for a, b in pairs if a and b]
+            fails = sum(1 for q in queries if systems[n].get(q) and _ms(systems[n][q]) is None)
+            if pairs:
+                lines.append(f"- {n}: {gm(a / b for a, b in pairs):.1f}x the time of our planner kernel "
+                             f"(gm over {len(pairs)} queries)" + (f"; {fails} failed or wrong" if fails else ""))
+        mem = []
+        for q in ("q6", "q1"):
+            p_, c_ = ours.get((q, "P/plain")), ours.get((q, NAIVE))
+            pinned = {n: systems[n][q]["data_bytes"] for n in ("sirius", "sirius-raw", "cudf")
+                      if n in systems and q in systems[n] and systems[n][q]["data_bytes"] not in ("", None)}
+            if p_ and c_:
+                mem.append(f"- {q} GPU data: ours plain {int(p_['data_bytes']) / 2**20:.0f} MiB, packed "
+                           f"{int(c_['data_bytes']) / 2**20:.0f} MiB"
+                           + "".join(f", {n} {int(float(v)) / 2**20:.0f} MiB" for n, v in pinned.items()))
+        if mem and order == "tpch":
+            lines += ["", "GPU memory (Sirius: change in nvidia-smi memory.used when the 8 lineitem "
+                      "columns the 32 queries read are pinned; ours: each query's columns):"] + mem
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts) if found else "no baseline files (duckdb*.csv, sirius*.csv, cudf*.csv, endtoend*.csv)"
 
 
 SECTIONS = [("1. Correctness", correctness), ("2. Clocks", clocks), ("3. Reduction", reduction),

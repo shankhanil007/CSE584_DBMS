@@ -8,7 +8,7 @@ project for CSE 584, Fall 2026. **Start with
 (spec, status, results, next steps). [HANDOFF.md](HANDOFF.md) is the older
 October plan. **What to do now: [NEXT_STEPS.md](NEXT_STEPS.md).**
 
-**Status.** Everything runs and is tested on a laptop without a GPU (314
+**Status.** Everything runs and is tested on a laptop without a GPU (319
 tests). Three GPU runs (RTX 5070 Ti Laptop, 2026-11-29; SF 1 and SF 10)
 matched DuckDB everywhere. In the third, the planner (grouped tests,
 `--split warp`, and zone maps checked once per chunk) was 4% faster than the
@@ -48,6 +48,9 @@ packedjit bench --data data/sf0.1 --suite reduce --variants --out reduce.csv    
 packedjit bench --data data/sf0.1 --suite cache --count 20 --out cache.csv       # E3
 packedjit bench --data data/sf0.1 --suite duckdb --variants --out duckdb.csv     # E2: DuckDB on the CPU
 packedjit bench --data data/sf0.1 --suite cudf --variants --out cudf.csv         # E2: cuDF on the GPU (if installed)
+packedjit bench --data data/sf0.1 --suite sirius --variants --out sirius.csv     # E2: Sirius on the GPU (Linux, DuckDB >= 2.0.1)
+packedjit bench --data data/sf0.1 --backend cuda --suite endtoend --variants     # ours, SQL in, rows out
+scripts/run_sirius.sh 10                                                        # GPU machine: Sirius vs DuckDB vs ours, three row orders
 packedjit report results/gpu-sf10-20261129-175603                               # every analysis table, from the CSVs
 python tools/ptx_stats.py --data data/sf0.1 --tpch q1 --acc index                # PTX counts (needs an NVPTX clang)
 scripts/inspect_gpu.sh data/sf10_tpch results/inspect                           # GPU machine: SASS, registers, Nsight
@@ -109,11 +112,12 @@ depend on row order.
 | `packedjit/fuzz.py` | Random-query tester (20 configurations per query, planner included). |
 | `packedjit/variants.py` | Q6 variants: 1 to 5 filters, 1% to 90% pass rate (experiment E1). |
 | `packedjit/bench.py` | Experiment suites (levels, planner, reduce, cache, duckdb, cudf) and CSV output. |
-| `packedjit/baselines.py` | E2: the same queries in DuckDB (CPU) and cuDF (GPU); pandas stands in for cuDF in tests. |
+| `packedjit/baselines.py` | E2: the same queries in DuckDB (CPU), Sirius and cuDF (GPU), and our engine end to end; pandas stands in for cuDF, plain DuckDB for Sirius, in tests. |
 | `packedjit/report.py` | `packedjit report`: every analysis table from a results folder (medians, labelled derived). |
 | `packedjit/queries.py` | TPC-H queries 1 and 6. |
 | `prototype/` | The midterm planner prototype, its recorded outputs, and the hand-written GPU benchmark `benchmark_gpu.cu`. See `prototype/README.md`. |
 | `scripts/run_gpu.sh` | Everything to run on a GPU machine, in order. |
+| `scripts/run_sirius.sh` | GPU machine: Sirius, DuckDB and our engine on the same queries in three row orders, then `packedjit report`. |
 | `scripts/inspect_gpu.sh` | GPU machine: SASS, registers and local memory of key kernels (from CuPy's NVRTC cache), Nsight Compute if allowed. |
 | `tools/ptx_stats.py` | Compile kernels to PTX with clang's NVPTX back end and count instructions, 64-bit operations and local memory. |
 | `scripts/greatlakes.sbatch` | Slurm job that runs `run_gpu.sh` on Great Lakes (untested). |

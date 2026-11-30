@@ -1,31 +1,40 @@
 """Existing systems on the same queries, for experiment E2.
 
-- ``duckdb``  DuckDB on the CPU, on an in-memory copy of its own ``lineitem``
-              table (its own storage format and compression, all CPU
-              threads). The SQL text is exactly what our kernels answer.
-- ``cudf``    RAPIDS cuDF on the GPU, the fallback named in the plan if
-              Sirius cannot be installed. The columns are the same plain
-              integers our level P kernel reads (int32 where they fit), so
-              cuDF and our kernels start from the same bytes. The query is
-              evaluated with ordinary DataFrame operations (filter mask,
-              arithmetic, sum or groupby), which is how a cuDF user would
-              write it; cuDF runs each operation as its own GPU kernel.
+- ``duckdb``    DuckDB on the CPU, on a copy of its own ``lineitem`` table in
+                the catalog's row order (TPC-H, sorted or shuffled), all CPU
+                threads. The SQL text is exactly what our kernels answer.
+- ``sirius``    Sirius (CIDR 2026), the GPU baseline in the deck: a DuckDB
+                extension (``INSTALL sirius; LOAD sirius``, DuckDB >= 2.0.1,
+                Linux only) that runs DuckDB queries on the GPU through
+                libcudf. The table is pinned on the GPU (``pin_table``), with
+                and without Sirius's own compression, and CPU fallback is
+                switched off (``enable_duckdb_fallback = false``) so a query
+                Sirius cannot run on the GPU fails instead of being timed on
+                the CPU. ``sirius-cpu`` is the same process with
+                ``gpu_execution = false``.
+- ``cudf``      RAPIDS cuDF on the GPU, on the plain integer columns our
+                level P kernel reads, as DataFrame operations.
+- ``endtoend``  our own engine timed like the systems above: SQL text in,
+                rows out (bind, plan, generate, kernel-cache hit, launch,
+                result copy and decoding), columns already on the GPU. The
+                kernel-only times of the other suites leave all of that out.
 
-Sirius (CIDR 2026), the GPU baseline in the deck, is not wrapped here: it
-is a DuckDB extension that must be built against libcudf on the GPU
-machine. If it installs, time the same SQL text through it and add the
-numbers by hand.
-
-Timing: 5 warm-up runs, then ``repeats`` timed runs, as in the proposal.
-Each run includes moving the (tiny) result back to the host, which for cuDF
-also waits for the GPU to finish.
+Timing: 5 warm-up runs, then ``repeats`` timed runs (wall clock around the
+query and the fetch of its small result), as in the proposal.
+Sirius facts are from its README and docs (github.com/sirius-db/sirius,
+read 2026-11-29); nothing here has been run against Sirius yet.
 """
 
 from __future__ import annotations
 
 import operator
+import os
+import shutil
 import statistics
+import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 import duckdb
 import numpy as np
@@ -35,10 +44,17 @@ from .catalog import Catalog
 from .result import init_raw
 from .sqlfront import Arith, BoolConst, BoundQuery, Cmp, Col, Const, Logic, Not
 
-SYSTEMS = ("duckdb", "cudf")
+SYSTEMS = ("duckdb", "cudf", "sirius", "endtoend")
 WARMUP = 5
 FIELDS = ["query", "system", "data_order", "detail", "rows", "run_ms_min", "run_ms_median", "repeats",
           "data_bytes", "correct"]
+
+# Sirius by default claims 95% of GPU memory and pins 90% of host RAM, too
+# much for a 12 GB laptop GPU under WSL. Keys from docs/super-sirius/configuration.md.
+SIRIUS_GPU_FRACTION = float(os.environ.get("PACKEDJIT_SIRIUS_GPU_FRACTION", "0.8"))
+SIRIUS_HOST_BYTES = os.environ.get("PACKEDJIT_SIRIUS_HOST_BYTES", "4Gi")
+SIRIUS_SETUP = ["install sirius", "load sirius"]  # tests replace this to run without Sirius
+PIN_FAILS_FOR_TESTS: list[str] = []  # tests put a failing statement here to exercise a failed pin
 
 _OPS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "<": operator.lt, "<=": operator.le,
         ">": operator.gt, ">=": operator.ge, "==": operator.eq, "!=": operator.ne}
@@ -57,9 +73,54 @@ def _time(fn, repeats: int) -> tuple[object, list[float]]:
 
 def _record(name, system, cat, detail, runs, data_bytes, correct, order=None) -> dict:
     return {"query": name, "system": system, "data_order": order or cat.order, "detail": detail,
-            "rows": cat.n, "run_ms_min": round(min(runs) * 1e3, 4),
-            "run_ms_median": round(statistics.median(runs) * 1e3, 4), "repeats": len(runs),
+            "rows": cat.n, "run_ms_min": round(min(runs) * 1e3, 4) if runs else "",
+            "run_ms_median": round(statistics.median(runs) * 1e3, 4) if runs else "", "repeats": len(runs),
             "data_bytes": data_bytes, "correct": int(correct)}
+
+
+def ordered_copy_sql(cat: Catalog) -> str:
+    """SELECT that copies DuckDB's lineitem in the catalog's row order.
+
+    DuckDB's own copy is in TPC-H order (data.py). Sorted catalogs are sorted
+    by the same column (ties in TPC-H order); shuffled ones use a hash of the
+    row key, a different permutation from the catalog's but equally random.
+    """
+    order = cat.order
+    if order == "tpch":
+        return "select * from src.lineitem"
+    if order.startswith("sorted:"):
+        col = order.split(":", 1)[1]
+        if not col.replace("_", "").isalnum():
+            raise ValueError(f"bad sort column {col!r}")
+        return f"select * from src.lineitem order by {col}, l_orderkey, l_linenumber"
+    if order.startswith("shuffled"):
+        return "select * from src.lineitem order by hash(l_orderkey, l_linenumber)"
+    raise ValueError(f"unknown row order {order!r}")
+
+
+def query_columns(cat: Catalog, queries) -> list[str]:
+    """Every lineitem column the queries read, in table order."""
+    used = set()
+    for _, sql in queries:
+        try:
+            used.update(sqlfront.bind(sql, cat).columns)
+        except Exception:  # a query we cannot bind fails later, on its own
+            continue
+    return [c for c in cat.columns if c in used]
+
+
+def _copy_lineitem(con, cat: Catalog, columns=None) -> None:
+    """Copy lineitem in the catalog's row order (only ``columns``, if given)."""
+    con.execute(f"attach '{cat.path / data.SOURCE_DB}' as src (read_only)")
+    select = ordered_copy_sql(cat)
+    if columns:
+        select = select.replace("select *", "select " + ", ".join(columns), 1)
+    con.execute(f"create table lineitem as {select}")
+    con.execute("detach src")
+
+
+def _check(cat, sql, rows, reference) -> bool:
+    return result.rows_match(sqlfront.bind(sql, cat), [tuple(r) for r in rows], reference.execute(sql).fetchall())
 
 
 # -- DuckDB ----------------------------------------------------------------------
@@ -67,35 +128,170 @@ def _record(name, system, cat, detail, runs, data_bytes, correct, order=None) ->
 
 def run_duckdb(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
                threads: int | None = None) -> list[dict]:
-    """Time each query in DuckDB, on an in-memory copy of its own table.
-
-    DuckDB's copy keeps TPC-H row order whatever order the catalog stores
-    (see data.py), so the record says ``tpch``.
-    """
+    """Time each query in DuckDB, on an in-memory copy in the catalog's row order."""
     con = duckdb.connect()
     try:
-        con.execute(f"attach '{cat.path / data.SOURCE_DB}' as src (read_only)")
-        con.execute("create table lineitem as select * from src.lineitem")
-        con.execute("detach src")
+        _copy_lineitem(con, cat)
         if threads:
             con.execute(f"set threads = {int(threads)}")
         nthreads = con.execute("select current_setting('threads')").fetchone()[0]
         size = con.execute("select memory_usage from pragma_database_size()").fetchone()[0]
+        detail = f"DuckDB {duckdb.__version__}, {nthreads} threads, {size} in memory"
         reference = data.connect_source(cat)
         try:
             records = []
             for name, sql in queries:
-                expected = reference.execute(sql).fetchall()
                 rows, runs = _time(lambda: con.execute(sql).fetchall(), repeats)
-                bound = sqlfront.bind(sql, cat)
-                ok = result.rows_match(bound, [tuple(r) for r in rows], expected)
-                records.append(_record(name, "duckdb", cat, f"{nthreads} threads, {size} in memory", runs,
-                                       "", ok, "tpch"))
+                records.append(_record(name, "duckdb", cat, detail, runs, "", _check(cat, sql, rows, reference)))
         finally:
             reference.close()
     finally:
         con.close()
     return records
+
+
+# -- Sirius ----------------------------------------------------------------------
+
+
+def gpu_memory_used_mib() -> int | None:
+    """Device memory in use (nvidia-smi), or None without one."""
+    if shutil.which("nvidia-smi") is None:
+        return None
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=30).stdout
+        return int(out.split()[0])
+    except (subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
+def sirius_config(path: Path) -> Path:
+    """A sirius.yaml that caps the GPU and pinned host memory Sirius takes."""
+    path.write_text("sirius:\n  memory:\n"
+                    f"    gpu:\n      usage_limit_fraction: {SIRIUS_GPU_FRACTION}\n"
+                    f"    host:\n      capacity_bytes: {SIRIUS_HOST_BYTES}\n")
+    return path
+
+
+class SiriusUnavailable(RuntimeError):
+    pass
+
+
+def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
+               workdir: str | Path | None = None, compressions=(True, False),
+               cpu_too: bool = True) -> list[dict]:
+    """Time each query in Sirius with lineitem pinned on the GPU.
+
+    ``compressions``: pin with Sirius's own compression on, off, or both
+    (system names ``sirius`` and ``sirius-raw``). The pinned table must live
+    in a database file and be checkpointed first (Sirius README), so it is
+    written to ``workdir`` and deleted afterwards. Only the columns the
+    queries read are copied and pinned (8 for Q1, Q6 and the variants, out
+    of 16): the whole table would not fit on a 12 GB GPU uncompressed, and
+    it keeps the GPU-memory comparison with our kernels like for like.
+    Raises SiriusUnavailable if the extension does not load.
+    """
+    own = workdir is None
+    workdir = Path(tempfile.mkdtemp(prefix="packedjit-sirius-") if own else workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("SIRIUS_CONFIG_FILE", str(sirius_config(workdir / "sirius.yaml")))
+    db = workdir / f"sirius_{cat.order.replace(':', '_')}.duckdb"
+    if db.exists():
+        db.unlink()
+    con = duckdb.connect(str(db))
+    try:
+        for stmt in SIRIUS_SETUP:
+            try:
+                con.execute(stmt)
+            except duckdb.Error as err:
+                raise SiriusUnavailable(f"{stmt!r} failed (DuckDB {duckdb.__version__}): {err}") from err
+        _copy_lineitem(con, cat, query_columns(cat, queries))
+        con.execute("checkpoint")
+        reference = data.connect_source(cat)
+        records = []
+        try:
+            for compress in compressions:
+                system = "sirius" if compress else "sirius-raw"
+                before = gpu_memory_used_mib()
+                try:
+                    if SIRIUS_SETUP:
+                        con.execute(f"set pin_table_compression = {'true' if compress else 'false'}")
+                        con.execute("call pin_table(format = 'duckdb', name = 'lineitem', tier = 'gpu')")
+                        con.execute("set enable_duckdb_fallback = false")
+                        con.execute("set gpu_execution = true")
+                    for stmt in PIN_FAILS_FOR_TESTS:
+                        con.execute(stmt)
+                except duckdb.Error as err:  # for example out of GPU memory without compression
+                    records += [_record(name, system, cat, f"pin_table failed: {str(err)[:120]}", [], "", False)
+                                for name, _ in queries]
+                    continue
+                after = gpu_memory_used_mib()
+                pinned = (after - before) * 2**20 if before is not None and after is not None else ""
+                detail = f"DuckDB {duckdb.__version__}, pinned on GPU, compression {'on' if compress else 'off'}"
+                for name, sql in queries:
+                    try:
+                        rows, runs = _time(lambda: con.execute(sql).fetchall(), repeats)
+                    except duckdb.Error as err:  # not supported on the GPU (fallback is off)
+                        records.append(_record(name, system, cat, f"failed on GPU: {str(err)[:120]}", [], pinned,
+                                               False))
+                        continue
+                    records.append(_record(name, system, cat, detail, runs, pinned,
+                                           _check(cat, sql, rows, reference)))
+                if SIRIUS_SETUP:
+                    con.execute("call unpin_table('lineitem')")
+            if cpu_too:
+                if SIRIUS_SETUP:
+                    con.execute("set gpu_execution = false")
+                detail = f"DuckDB {duckdb.__version__} with Sirius loaded, gpu_execution = false"
+                for name, sql in queries:
+                    try:
+                        rows, runs = _time(lambda: con.execute(sql).fetchall(), repeats)
+                    except duckdb.Error as err:
+                        records.append(_record(name, "sirius-cpu", cat, f"failed: {str(err)[:120]}", [], "",
+                                               False))
+                        continue
+                    records.append(_record(name, "sirius-cpu", cat, detail, runs, "",
+                                           _check(cat, sql, rows, reference)))
+        finally:
+            reference.close()
+    finally:
+        con.close()
+        for f in (db, Path(str(db) + ".wal")):  # a copy of lineitem: several GB at SF 10
+            if f.exists():
+                f.unlink()
+        if own:
+            shutil.rmtree(workdir, ignore_errors=True)
+    return records
+
+
+# -- our engine, timed like the systems above -----------------------------------------
+
+
+def run_endtoend(cat: Catalog, queries: list[tuple[str, str]], options, backend: str = "cuda",
+                 repeats: int = 25) -> list[dict]:
+    """SQL text in, rows out, through our engine, with the kernel already compiled.
+
+    The first (warm-up) run compiles the kernel and copies the columns to the
+    device; timed runs then pay binding, planning, code generation, a cache
+    lookup, the launch, the result copy and decoding.
+    """
+    from . import codegen, engine
+
+    con = data.connect_source(cat)
+    try:
+        records = []
+        for name, sql in queries:
+            def run():
+                return engine.run_query(sql, cat, backend, options)[1]
+            rows, runs = _time(run, repeats)
+            bound = sqlfront.bind(sql, cat)
+            kernel = codegen.generate(bound, cat, options)
+            ok = result.rows_match(bound, rows, con.execute(sql).fetchall())
+            records.append(_record(name, "endtoend", cat, f"packedjit {options.label} on {backend}", runs,
+                                   codegen.data_bytes(kernel, cat), ok))
+        return records
+    finally:
+        con.close()
 
 
 # -- DataFrame systems (cuDF; pandas stands in for tests) --------------------------
@@ -219,10 +415,11 @@ def import_cudf():
 
 
 def format_table(records: list[dict]) -> str:
-    header = f"{'query':<16}{'system':<8}{'detail':<36}{'run ms':>10}{'MiB':>9}  ok"
+    header = f"{'query':<16}{'system':<12}{'detail':<52}{'run ms':>10}{'MiB':>9}  ok"
     lines = [header, "-" * len(header)]
     for r in records:
         mib = f"{r['data_bytes'] / 2**20:9.2f}" if r["data_bytes"] != "" else f"{'':>9}"
-        lines.append(f"{r['query']:<16}{r['system']:<8}{r['detail'][:35]:<36}{r['run_ms_median']:>10.3f}{mib}"
+        ms = f"{r['run_ms_median']:>10.3f}" if r["run_ms_median"] != "" else f"{'-':>10}"
+        lines.append(f"{r['query']:<16}{r['system']:<12}{r['detail'][:51]:<52}{ms}{mib}"
                      f"  {'yes' if r['correct'] else 'NO'}")
     return "\n".join(lines)

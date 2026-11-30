@@ -1,6 +1,6 @@
 # Project context: Encoding-aware GPU kernels for bit-packed columns
 
-**Read this file first.** It is the single, complete briefing for anyone (a person or an AI assistant) picking up this project. It was written on 2026-11-29 (updated the same evening with the first GPU run, section 9.8; the second GPU run at SF 1 and SF 10, section 9.9; and the code changes made in response, with their evidence and predictions, section 9.10; the third GPU run that tested them, section 9.11; status in section 12) and supersedes [HANDOFF.md](HANDOFF.md), which is the older October 2026 plan and is kept for history. Where the two differ, this file wins.
+**Read this file first.** It is the single, complete briefing for anyone (a person or an AI assistant) picking up this project. It was written on 2026-11-29 (updated the same evening with the first GPU run, section 9.8; the second GPU run at SF 1 and SF 10, section 9.9; and the code changes made in response, with their evidence and predictions, section 9.10; the third GPU run that tested them, section 9.11; the Sirius comparison prepared on branch `sirius`, section 9.12; status in section 12) and supersedes [HANDOFF.md](HANDOFF.md), which is the older October 2026 plan and is kept for history. Where the two differ, this file wins.
 
 Contents:
 
@@ -898,6 +898,38 @@ Caveats for the report:
 - **Nsight Compute was refused access to the performance counters** (`ERR_NVGPUCTRPERM`).
 - **The prototype benchmark** now builds with `g++-14`, but 6 errors remain: glibc's `mathcalls.h` (`cospi`, `sinpi`, `rsqrt` and their float versions) conflicts with CUDA 12.8's `math_functions.h`. A newer CUDA toolkit is the likely fix (unverified). M1 is already met by the generated plain and packed kernels.
 
+### 9.12 Sirius comparison: prepared, not yet run (2026-11-29, branch `sirius`)
+
+Sirius (CIDR 2026), the GPU baseline named in the deck, can now be timed on the same queries as our kernels and DuckDB: `scripts/run_sirius.sh [SF]`.
+
+**Facts about Sirius used here**, from its README and docs (github.com/sirius-db/sirius, read 2026-11-29; not yet tried by us):
+- **Install.** A DuckDB extension, `INSTALL sirius; LOAD sirius;`, a core extension since DuckDB 2.0.1, Linux only.
+- **Requirements.** Compute capability 7.5+, a CUDA 12 driver ≥ 570.26, glibc ≥ 2.28, and `io_uring` enabled. WSL and the RTX 50 series are not mentioned.
+- **Execution.** It intercepts ordinary DuckDB SQL. Unsupported operators fall back silently to the CPU unless `enable_duckdb_fallback = false`.
+- **Pinning.** `CALL pin_table(format = 'duckdb', name = ..., tier = 'gpu')` keeps a table on the GPU. The table must be in a database file and checkpointed. Pinned tables are compressed by default (`pin_table_compression`).
+- **Memory.** By default Sirius claims 95% of GPU memory and pins 90% of host RAM. It is capped through a YAML file (`SIRIUS_CONFIG_FILE`): `sirius.memory.gpu.usage_limit_fraction` and `sirius.memory.host.capacity_bytes`.
+
+**What the harness does** (`baselines.run_sirius`):
+- **Setup.** It caps Sirius at 80% of GPU memory and 4 GiB of pinned host memory (overridable). It copies the 8 `lineitem` columns the queries read (of 16) from DuckDB's TPC-H file into a database file in the catalog's row order, checkpoints, and pins it on the GPU. The whole table would not fit uncompressed on a 12 GB GPU, and the subset keeps the memory comparison like for like. The copy is deleted after each row order.
+- **Timing.** It times Q1, Q6 and the 30 variants (5 warm-ups, median of 25, wall clock) with fallback off, so a query Sirius cannot run on the GPU is recorded as failed instead of being timed on the CPU. It does this twice: with Sirius's compression (`sirius`) and without (`sirius-raw`).
+- **Memory.** It records the change in `nvidia-smi` memory used when the columns are pinned. A failed pin (for example out of memory without compression) is recorded for every query of that mode, and the run continues.
+- **CPU pass.** It then times the same process with `gpu_execution = false` (`sirius-cpu`).
+- **Checking.** Every answer is checked against DuckDB.
+
+**In the same session**, per row order, the runbook also times:
+- our kernels: plain, naive packed, and the planner's choice;
+- our engine end to end (SQL in, rows out, kernel cached: bind, plan, generate, launch, result copy, decoding), which is the fair comparison with the wall-clock times of DuckDB and Sirius;
+- DuckDB on the same ordered copy.
+
+`packedjit report` prints, per order, every system side by side, and each system's geometric-mean time relative to our planner kernel.
+
+**Dependency change.** The project now requires DuckDB ≥ 2.0.1. All 314 earlier tests passed on 2.0.1 before the switch (319 with the new harness tests).
+
+**Caveats to state in the report:**
+- Sirius is a general SQL engine. It pays for plan conversion (Substrait) and runs generic operators; we compile one kernel per query. Compare it with our end-to-end numbers, not only kernel times.
+- Memory scope: Sirius pins the 8 columns all 32 queries use together; ours holds only each query's columns. Compare with our per-query figures accordingly (Q1 uses 7 of the 8).
+- Untested by us: whether Sirius loads under WSL on the RTX 5070 Ti Laptop, whether `io_uring` is enabled there, and whether TPC-H `DECIMAL` and `DATE` columns run on its GPU path (its README lists both as supported).
+
 ---
 
 ## 10. Known problems, discrepancies and pitfalls
@@ -970,7 +1002,7 @@ Still open:
 | M1 Hand-written CUDA Q6, packed and plain | Met by `packedjit`; the prototype benchmark still does not build | The laptop's glibc headers conflict with CUDA 12.8 (section 9.11). |
 | M2 Generator | Done | Every query, level and configuration matches DuckDB on the twin and on the GPU at SF 1 and SF 10 (three runs). |
 | M3 Planner, 5 rules, unpack counter, ablation | **Done, with a positive result** | Against the naive packed kernel at SF 10: −4% (TPC-H order), −38% (sorted), +0.6% (shuffled); regret 1.02–1.07 (1.00–1.01 with 32-bit). Before the changes of 9.10: +11%, −4%, +18% (9.11). |
-| M4 NVRTC + cache, specialization, baselines | Done except Sirius | E3: 30× less total time over 50 queries. Specialization: C 2.7× faster than A on Q6, break-even 55 runs. E2: ours (packed) 22× faster than DuckDB with 24 threads (gm over 31 queries), and cuDF slower than DuckDB (untuned). |
+| M4 NVRTC + cache, specialization, baselines | Done except Sirius (harness ready on branch `sirius`, section 9.12) | E3: 30× less total time over 50 queries. Specialization: C 2.7× faster than A on Q6, break-even 55 runs. E2: ours (packed) 22× faster than DuckDB with 24 threads (gm over 31 queries), and cuDF slower than DuckDB (untuned). |
 
 Against the experiments: E1, E2 (without Sirius), E3, the specialization study, SF 1 and 10, planner vs. best configuration, bit-packing vs. RLE, sorted vs. shuffled, and GPU memory are all measured. Not done: Sirius, SASS and Nsight evidence (inspection failed; counters not permitted), and the stretch items.
 
@@ -1002,7 +1034,7 @@ What remains is the write-up, and optionally the experiments that make the claim
    - A fixed-policy table: never split, always split, the planner, and the oracle. This can be computed from existing CSVs.
 4. **Optionally, fix the TPC-H-order misjudgment** (problem 25) with a finer statistic, for example min/max per 32 rows, so the planner sees within-chunk clustering. That is 32× more zone entries; a stretch item.
 5. **Tooling for a fourth run:** `inspect_gpu.sh` now extracts the cubin; Nsight needs the counter permission. The prototype benchmark needs a CUDA toolkit newer than 12.8 (unverified), or drop it (M1 is met).
-6. **Sirius:** try once; if it does not build, say so in the report (cuDF is the fallback).
+6. **Sirius:** run `scripts/run_sirius.sh 10` on the GPU machine (branch `sirius`, section 9.12). If `LOAD sirius` fails, record why (WSL, `io_uring`, driver) and say so in the report; cuDF is the fallback.
 7. **Reading still owed:** GPU-FOR and FastLanes-GPU in full; the Huang et al. slide-3 figures.
 
 ---
@@ -1024,7 +1056,7 @@ What remains is the write-up, and optionally the experiments that make the claim
 - What is the final report deadline? It decides whether step 2 of section 13 (the "when not to stage" rule) fits.
 - Does `-ccbin g++-14` fix the prototype benchmark build with CUDA 12.8 (section 8)?
 - Are Nsight Compute counters allowed on the laptop under WSL? This decides whether bytes read and the memory/compute balance can be measured, or only inferred from SASS. (On Windows the counters usually need "Allow access to the GPU performance counters to all users" in the NVIDIA Control Panel; unverified for WSL.)
-- Does cuDF install on the laptop (WSL2, RTX 50-series, CUDA 12.x)? If not, E2 has DuckDB only, plus Sirius if it builds.
+- Does Sirius load under WSL on the RTX 5070 Ti Laptop (DuckDB 2.0.1, `io_uring`)? (cuDF 26.10 did install and run.)
 - Was the laptop plugged in during the second run? The SF 1 suites still ran at different clocks (1065 vs. 1650 MHz).
 - Has the Great Lakes course account been requested?
 - Do teammates have code or results that are not in this repository?

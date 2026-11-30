@@ -15,10 +15,16 @@ Six suites:
                constants, run with no kernel cache, with a cache keyed by
                kernel source, and with the cache plus constants passed as
                kernel arguments.
+- ``core``     plain, naive packed and the planner's choice only, for E2
+               (``scripts/run_sirius.sh``).
 - ``duckdb``   experiment E2: the same queries in DuckDB on the CPU
                (baselines.py).
 - ``cudf``     experiment E2: the same queries in cuDF on the GPU, if it is
                installed (baselines.py).
+- ``sirius``   experiment E2: the same queries in Sirius on the GPU (pinned,
+               with and without its compression), if it loads (baselines.py).
+- ``endtoend`` our engine timed like the systems: SQL in, rows out, with the
+               planner's configuration (``PLANNER_CHOICE``).
 
 Timing on the GPU follows the proposal: 5 warm-up launches (the first also
 copies the columns to the device), then the timed repeats; report the median.
@@ -42,7 +48,10 @@ from . import baselines, codegen, data, engine, planner, queries, result, sqlfro
 from .catalog import Catalog
 from .codegen import Options
 
-SUITES = ("levels", "planner", "reduce", "cache", "duckdb", "cudf")
+SUITES = ("levels", "planner", "reduce", "cache", "core", "duckdb", "cudf", "sirius", "endtoend")
+# The planner's configuration in the third GPU run (lowest regret, section 9.11).
+PLANNER_CHOICE = Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True, split="warp",
+                         narrow=True)
 WARMUP = 5
 
 FIELDS = ["query", "backend", "data_order", "config", "level", "layout", "encoded_predicates",
@@ -118,6 +127,11 @@ def planner_configs() -> list[Config]:
         Config(Options("P", narrow=True)),  # plain, 32-bit index
         Config(Options("A", split="warp", **every), "uniform"),  # specialization with the new planner
     ]
+
+
+def core_configs() -> list[Config]:
+    """The kernels compared with other systems in E2: plain, naive packed, the planner's choice."""
+    return [Config(Options("P")), Config(Options("C")), Config(PLANNER_CHOICE)]
 
 
 def reduce_configs() -> list[Config]:

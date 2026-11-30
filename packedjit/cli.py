@@ -181,6 +181,14 @@ def cmd_bench(args) -> int:
         queries_ = bench.query_set(cat, args.queries, args.variants, args.seed)
         if args.suite == "duckdb":
             records = baselines.run_duckdb(cat, queries_, args.repeats)
+        elif args.suite == "sirius":
+            try:
+                records = baselines.run_sirius(cat, queries_, args.repeats, args.workdir)
+            except baselines.SiriusUnavailable as err:
+                print(f"Sirius is not available: {err}\nSkipped (see NEXT_STEPS.md).")
+                return 0
+        elif args.suite == "endtoend":
+            records = baselines.run_endtoend(cat, queries_, bench.PLANNER_CHOICE, args.backend, args.repeats)
         else:
             cudf = baselines.import_cudf()
             if cudf is None:
@@ -189,12 +197,12 @@ def cmd_bench(args) -> int:
             records = baselines.run_frames(cat, queries_, cudf, "cudf", args.repeats)
     else:
         configs = {"planner": bench.planner_configs, "reduce": bench.reduce_configs,
-                   "levels": bench.default_configs}[args.suite]()
+                   "levels": bench.default_configs, "core": bench.core_configs}[args.suite]()
         queries_ = args.queries or (["q6"] if args.suite == "planner" else None)
         records = bench.run_matrix(cat, args.backend, queries_, configs, args.repeats,
                                    with_variants=args.variants, seed=args.seed)
     print(bench.format_table(records))
-    if args.backend == "twin" and args.suite not in baselines.SYSTEMS:
+    if args.backend == "twin" and args.suite not in ("duckdb", "cudf", "sirius"):
         print("note: twin timings come from a CPU emulation and are not results")
     if args.out:
         bench.write_csv(records, args.out)
@@ -267,13 +275,14 @@ def main(argv=None) -> int:
     p.add_argument("--backend", choices=("twin", "cuda"), default="twin")
     p.add_argument("--suite", choices=bench.SUITES, default="levels",
                    help="levels (Oct matrix), planner (E1 ablation), reduce (atomics), cache (E3), "
-                        "duckdb and cudf (E2 baselines)")
+                        "duckdb, cudf and sirius (E2 baselines), endtoend (ours, SQL in, rows out)")
     p.add_argument("--queries", nargs="+", choices=sorted(queries.TPCH))
     p.add_argument("--variants", action="store_true", help="add the Q6 variants (E1)")
     p.add_argument("--count", type=int, default=20, help="queries in the cache stream")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--repeats", type=int, default=5)
     p.add_argument("--out", help="CSV file to write")
+    p.add_argument("--workdir", help="sirius: where to write its DuckDB file and config (default: a temp dir)")
     p.set_defaults(func=cmd_bench)
 
     p = sub.add_parser("report", help="analyse a results folder written by scripts/run_gpu.sh")
