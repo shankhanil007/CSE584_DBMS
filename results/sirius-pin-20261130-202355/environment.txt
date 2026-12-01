@@ -1,0 +1,1 @@
+SIRIUS_CONFIG_FILE=/tmp/sirius_wsl.yaml

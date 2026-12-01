@@ -1,0 +1,13 @@
+Sirius: {'driver_found': True, 'cuda_driver_version': '13.4', 'backend': 'sirius_cuda13', 'backend_loaded': True, 'gpu_execution': True, 'fallback_reason': None}
+59,986,052 rows, database file 485 MiB
+not pinned                 q6  first    407.9 ms   median of last 25   60.98 ms   correct
+not pinned                 q1  first    164.3 ms   median of last 25  120.94 ms   correct
+pin_table: [(True,)]
+pinned, compression off    q6  first     26.1 ms   median of last 25   25.71 ms   correct
+pinned, compression off    q1  first     49.3 ms   median of last 25   54.10 ms   correct
+pin_table: [(True,)]
+pinned, compression on     q6  first     55.1 ms   median of last 25   23.73 ms   correct
+pinned, compression on     q1  first     65.8 ms   median of last 25   57.32 ms   correct
+not pinned again           q6  first     51.5 ms   median of last 25   57.33 ms   correct
+not pinned again           q1  first    116.2 ms   median of last 25  120.49 ms   correct
+done
