@@ -1,7 +1,3 @@
-# Checks the outputs of planner_and_packer.py (run it first, in the same folder):
-#  A. Our Q6 revenue equals DuckDB's own Q6 SQL answer
-#  B. Every packed .bin file decodes back to the original column
-#  C. Thread-level vs warp-level unpack work, sorted vs shuffled rows
 import re
 import duckdb
 import numpy as np
@@ -17,7 +13,6 @@ def read_header(path="generated_q6_constants.cuh"):
 
 
 def unpack_all(words, n, bw):
-    # Same arithmetic as unpack_field() in benchmark_gpu.cu, vectorized
     pos = np.arange(n, dtype=np.uint64) * np.uint64(bw)
     idx = pos >> np.uint64(6)
     off = pos & np.uint64(63)
@@ -70,7 +65,6 @@ def main():
         p1 = (d["l_shipdate"] >= 8766) & (d["l_shipdate"] <= 9130)
         p2 = p1 & (d["l_discount"] >= 5) & (d["l_discount"] <= 7)
         p3 = p2 & (d["l_quantity"] < 24)
-        # Who must read column k: everyone for stage 1, then rows that passed the earlier stages
         reach = [np.ones(n, dtype=bool), p1, p2, p3]
         pad = (-n) % 32
         thread = sum(r.mean() for r in reach)

@@ -18,8 +18,8 @@ import numpy as np
 
 from . import bitpack
 
-META_FIELDS = 3  # word offset, base, width
-MIN_CHUNK_SHIFT = 6  # 64 rows: keeps every chunk of a uniform column word-aligned
+META_FIELDS = 3
+MIN_CHUNK_SHIFT = 6
 
 
 def choose_base_width(values: np.ndarray) -> tuple[int, int]:
@@ -67,13 +67,12 @@ def encode_chunked(values: np.ndarray, chunk_shift: int) -> tuple[np.ndarray, np
     for c in range(nchunks):
         chunk = values[c * rows : (c + 1) * rows]
         base, width = choose_base_width(chunk)
-        words = bitpack.pack(_deltas(chunk, base), width)[:-1]  # drop the padding word
+        words = bitpack.pack(_deltas(chunk, base), width)[:-1]
         if width == 0:
             words = words[:0]
         meta[c] = (offset, base, width)
         parts.append(words)
         offset += words.size
-    # Two padding words: a width-0 chunk at the end still reads two words.
     parts.append(np.zeros(2, dtype=np.uint64))
     return np.concatenate(parts), meta
 

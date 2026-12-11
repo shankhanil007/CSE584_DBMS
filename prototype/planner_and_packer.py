@@ -41,7 +41,6 @@ class EncodingAwarePlanner:
         self.catalog = catalog
 
     def plan_query(self, raw_predicates: List[RangePredicate], payload_cols: List[str]):
-        # 1. Merge multiple range conditions on the same column
         merged: Dict[str, RangePredicate] = {}
         for p in raw_predicates:
             if p.col_name not in merged:
@@ -53,7 +52,6 @@ class EncodingAwarePlanner:
                     max(prev.lower_incl, p.lower_incl),
                     min(prev.upper_incl, p.upper_incl)
                 )
-        # 2. Estimate selectivity from catalog facts and sort ascending
         staged_filters = []
         for col, pred in merged.items():
             cat = self.catalog[col]
@@ -68,7 +66,6 @@ class EncodingAwarePlanner:
                 "base": cat.base
             })
         staged_filters.sort(key=lambda x: x["est_sel"])
-        # 3. Identify non-filter payload columns for lazy unpacking
         filter_cols = {f["col"] for f in staged_filters}
         lazy_payloads = [c for c in payload_cols if c not in filter_cols]
         return staged_filters, lazy_payloads
@@ -108,7 +105,6 @@ def main():
             CAST(ROUND(l_extendedprice * 100) AS INT) AS l_extendedprice
         FROM lineitem
     """).fetchnumpy()
-    # Sort by l_shipdate to create the sorted dataset, plus a shuffled index for unsorted study
     sort_idx = np.argsort(df["l_shipdate"])
     for c in cols:
         df[c] = df[c][sort_idx]
@@ -130,7 +126,6 @@ def main():
     packed_mb = (N * total_bits / 8.0) / (1024.0 * 1024.0)
     print(f"Plain Size:  128 bits/row ({plain_mb:.2f} MB)")
     print(f"Packed Size:  {total_bits} bits/row ({packed_mb:.2f} MB) -> {plain_mb/packed_mb:.2f}x compression")
-    # Define TPC-H Q6 Predicates
     q6_preds = [
         RangePredicate("l_shipdate", 8766, 99999),
         RangePredicate("l_shipdate", 0, 9130),
@@ -157,7 +152,6 @@ def main():
               f"| EncBounds=[{st['enc_lo']}, {st['enc_hi']}] | Unpacked={rows_in:,d} -> Passed={rows_out:,d}")
     for pay in lazy_payloads:
         unpacked_planner += int(np.sum(cum_mask))
-    # Compare with Reverse Order (worst predicate order: quantity -> discount -> shipdate)
     rev_mask = np.ones(N, dtype=bool)
     unpacked_reverse = 0
     for st in reversed(staged_plan):
@@ -195,7 +189,6 @@ def main():
         words_sorted.tofile(f"{name}_packed.bin")
         words_shuf = pack_column_words(encoded_cols[name][shuf_idx], catalog[name].bit_width)
         words_shuf.tofile(f"{name}_shuffled_packed.bin")
-    # Emit C++ header for compile-time specialization (constexpr) and runtime verification
     sd = stage_Lookup["l_shipdate"]
     dc = stage_Lookup["l_discount"]
     qt = stage_Lookup["l_quantity"]

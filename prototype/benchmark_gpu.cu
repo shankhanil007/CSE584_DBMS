@@ -1,26 +1,3 @@
-// Hand-written TPC-H Q6 benchmark from the midterm (deck slide 8), kept as an
-// independent check on the kernels packedjit generates.
-//
-// Build and run from this folder, after the two Python scripts have written
-// generated_q6_constants.cuh and the .bin column files here:
-//   python planner_and_packer.py && python verify_prototype.py
-//   nvcc -O3 -arch=native benchmark_gpu.cu -o benchmark_gpu && ./benchmark_gpu | tee output_gpu.txt
-//
-// The data is TPC-H SF 1, sorted by l_shipdate, plus a random shuffle of the
-// same rows. Every packed kernel runs on both. Each timing is the median of
-// 25 runs after 5 warm-ups, and every answer is checked against DuckDB's
-// (EXPECTED_Q6_REVENUE, confirmed by verify_prototype.py).
-//
-// Kernels:
-//   1 plain int32 columns                       (baseline: no packing)
-//   2 packed, unpack all 4 columns first        (naive; widths at run time)
-//   3 packed, naive, widths as constants         (2 vs 3: specialization alone)
-//   4 staged, reverse order q > d > s            (a bad plan)
-//   5 staged, selectivity order s > d > q        (the midterm planner; widths at run time)
-//   6 staged, cost order d > q > s               (cheapest per thread: 7.6 vs 13.3 bits/row)
-//   7 staged, selectivity order, constants       (5 vs 7: specialization alone)
-// Then the share of warps that read l_extendedprice, sorted and shuffled.
-// verify_prototype.py predicts 15.0% (sorted) and 45.8% (shuffled).
 #include <cuda_runtime.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -67,7 +44,6 @@ __device__ __forceinline__ uint32_t unpack_field_constexpr(
     return (uint32_t)(val & mask);
 }
 
-// 1. Plain Uncompressed Baseline
 __global__ void kernel_plain_q6(
     const int32_t* __restrict__ shipdate,
     const int32_t* __restrict__ discount,
@@ -91,7 +67,6 @@ __global__ void kernel_plain_q6(
         atomicAdd(revenue_out, local_sum);
 }
 
-// 2. Naive Bit-Packed (Eagerly unpacks all 4 columns, no planner)
 __global__ void kernel_naive_packed_q6(
     const uint64_t* __restrict__ p_shipdate, int bw_sd, int base_sd,
     const uint64_t* __restrict__ p_discount, int bw_dc, int base_dc,
@@ -116,7 +91,6 @@ __global__ void kernel_naive_packed_q6(
         atomicAdd(revenue_out, local_sum);
 }
 
-// 2b. Naive Bit-Packed with compile-time widths and bases (isolates specialization)
 __global__ void kernel_naive_constexpr_q6(
     const uint64_t* __restrict__ p_shipdate,
     const uint64_t* __restrict__ p_discount,
@@ -141,7 +115,6 @@ __global__ void kernel_naive_constexpr_q6(
         atomicAdd(revenue_out, local_sum);
 }
 
-// 3. Reverse Predicate Order (Tests least selective first: quantity -> discount -> shipdate)
 __global__ void kernel_reverse_packed_q6(
     const uint64_t* __restrict__ p_shipdate, int bw_sd, uint32_t sd_lo, uint32_t sd_hi,
     const uint64_t* __restrict__ p_discount, int bw_dc, int base_dc, uint32_t dc_lo, uint32_t dc_hi,
@@ -171,7 +144,6 @@ __global__ void kernel_reverse_packed_q6(
         atomicAdd(revenue_out, local_sum);
 }
 
-// 4. Planner-Optimized Kernel (Runtime Metadata)
 __global__ void kernel_planner_runtime_q6(
     const uint64_t* __restrict__ p_shipdate, int bw_sd, uint32_t sd_lo, uint32_t sd_hi,
     const uint64_t* __restrict__ p_discount, int bw_dc, int base_dc, uint32_t dc_lo, uint32_t dc_hi,
@@ -201,7 +173,6 @@ __global__ void kernel_planner_runtime_q6(
         atomicAdd(revenue_out, local_sum);
 }
 
-// 4b. Cost order (discount > quantity > shipdate): fewest bits per thread
 __global__ void kernel_cost_order_q6(
     const uint64_t* __restrict__ p_shipdate, int bw_sd, uint32_t sd_lo, uint32_t sd_hi,
     const uint64_t* __restrict__ p_discount, int bw_dc, int base_dc, uint32_t dc_lo, uint32_t dc_hi,
@@ -231,7 +202,6 @@ __global__ void kernel_cost_order_q6(
         atomicAdd(revenue_out, local_sum);
 }
 
-// 5. Planner-Optimized + Compile-Time Specialized (constexpr) Kernel
 __global__ void kernel_planner_constexpr_q6(
     const uint64_t* __restrict__ p_shipdate,
     const uint64_t* __restrict__ p_discount,
@@ -260,9 +230,6 @@ __global__ void kernel_planner_constexpr_q6(
         }
     }
 
-    // Count warps where at least one thread unpacks the payload column. The
-    // pointer is the same for every thread, so the whole warp takes this
-    // branch together, and timed runs (nullptr) skip the vote entirely.
     if (active_payload_warps != nullptr) {
         unsigned int warp_mask = __ballot_sync(0xFFFFFFFF, passed_all);
         if ((threadIdx.x & 31) == 0 && warp_mask != 0)
@@ -329,14 +296,12 @@ int main() {
     CUDA_CHECK(cudaEventCreate(&stop));
 
     auto run_benchmark = [&](const char* label, auto launch_fn) {
-        // 5 Warmup runs
         for (int i = 0; i < 5; i++) {
             CUDA_CHECK(cudaMemset(d_rev, 0, sizeof(unsigned long long)));
             launch_fn();
         }
         CUDA_CHECK(cudaDeviceSynchronize());
 
-        // 25 Timed runs (report median as specified in proposal)
         std::vector<float> times;
         for (int i = 0; i < 25; i++) {
             CUDA_CHECK(cudaMemset(d_rev, 0, sizeof(unsigned long long)));
@@ -413,7 +378,6 @@ int main() {
         });
     }
 
-    // Warp-level payload reads: how many warps had any row pass all filters.
     printf("\nWarps that read l_extendedprice (verify_prototype.py predicts 15.0%% sorted, 45.8%% shuffled):\n");
     uint64_t total_warps = (N + 31) / 32;
     for (const Dataset& d : sets) {

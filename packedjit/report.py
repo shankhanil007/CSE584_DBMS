@@ -31,7 +31,7 @@ import numpy as np
 ORDERS = ("tpch", "sorted", "shuffled")
 NAIVE = "C/uniform"
 EACH = "C+enc+late+plan:warp+merge+zone/uniform"
-EACH_ROW = "C+enc+late+plan:warp+merge+zone+zone:row/uniform"  # the all-rules kernel of the first two runs
+EACH_ROW = "C+enc+late+plan:warp+merge+zone+zone:row/uniform"
 GROUPED = "C+enc+late+plan:warp+merge+zone+split:warp/uniform"
 GROUPED_NARROW = "C+enc+late+plan:warp+merge+zone+split:warp+narrow/uniform"
 
@@ -72,9 +72,6 @@ def table(header: list[str], rows: list[list]) -> str:
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     lines += ["| " + " | ".join(fmt(v) for v in row) + " |" for row in rows]
     return "\n".join(lines)
-
-
-# -- sections ----------------------------------------------------------------------
 
 
 def correctness(folder: Path) -> str:
@@ -158,8 +155,6 @@ def regret(folder: Path) -> str:
         for choice in (EACH_ROW, EACH, GROUPED, GROUPED_NARROW):
             if not any((q, choice) in d for q in queries):
                 continue
-            # The configurations a planner could pick among: same arithmetic
-            # width as the choice, so 32-bit kernels are judged against 32-bit.
             narrow = "narrow" in choice
             ratios, wins, compared = [], 0, 0
             for q in queries:
@@ -170,7 +165,7 @@ def regret(folder: Path) -> str:
                 if naive is not None:
                     compared += 1
                     wins += med(d[(q, choice)]) <= med(naive)
-                if len(pool) < 2:  # only the choice itself was run: no regret to measure
+                if len(pool) < 2:
                     continue
                 ratios.append(med(d[(q, choice)]) / min(pool))
             rows.append([o, choice.split("/")[0], gm(ratios) if ratios else "n/a", max(ratios) if ratios else "n/a",
@@ -234,7 +229,7 @@ def cache(folder: Path) -> str:
 def _system_files(folder: Path, order: str) -> dict:
     """System name -> {query: record} for one row order (old runs: one file, TPC-H order)."""
     out: dict[str, dict] = {}
-    for name in ("duckdb", "cudf", "sirius", "endtoend"):  # duckdb holds duckdb-file and duckdb
+    for name in ("duckdb", "cudf", "sirius", "endtoend"):
         recs = load(folder, f"{name}_{order}.csv") or (load(folder, f"{name}.csv") if order == "tpch" else [])
         for r in recs:
             out.setdefault(r["system"], {})[r["query"]] = r
@@ -259,7 +254,7 @@ def baselines_section(folder: Path) -> str:
             continue
         found = True
         ours = by_key(load(folder, f"planner_{order}.csv"))
-        for key, r in by_key(load(folder, "levels.csv")).items():  # Q1 is only in levels
+        for key, r in by_key(load(folder, "levels.csv")).items():
             if order == "tpch":
                 ours.setdefault(key, r)
         choice = next((c for c in (GROUPED_NARROW, GROUPED, EACH) if any(k[1] == c for k in ours)), None)

@@ -43,7 +43,6 @@ def _present(value: int, out, cat: Catalog):
 
 
 def _sort_key(value):
-    # None sorts last; Decimal, int and float compare with each other.
     return (value is None, 0 if value is None else value)
 
 
@@ -53,7 +52,7 @@ def finalize(bound: BoundQuery, raw: np.ndarray, cat: Catalog) -> list[tuple]:
     for gid in range(bound.ngroups):
         count = int(raw[gid, 0])
         if count == 0 and bound.groups:
-            continue  # this combination of group values has no rows
+            continue
         key_parts = []
         rest = gid
         for key in reversed(bound.groups):
@@ -68,7 +67,7 @@ def finalize(bound: BoundQuery, raw: np.ndarray, cat: Catalog) -> list[tuple]:
             elif out.kind == "count":
                 row.append(count)
             elif count == 0:
-                row.append(None)  # SQL: an aggregate over no rows is NULL
+                row.append(None)
             elif out.kind == "avg":
                 row.append(float(Decimal(int(raw[gid, out.index])).scaleb(-out.scale) / count))
             else:

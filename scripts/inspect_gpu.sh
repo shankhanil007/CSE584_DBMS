@@ -1,23 +1,4 @@
 #!/usr/bin/env bash
-# Look inside the generated kernels on a GPU machine: the machine code the GPU
-# runs (SASS), registers and local memory per thread, and, if Nsight Compute
-# works, whether each kernel is limited by memory or by instructions.
-#
-#   source .venv/bin/activate
-#   scripts/inspect_gpu.sh data/sf10_tpch results/<run>/inspect_tpch
-#
-# What it answers (PROJECT_CONTEXT.md, sections 9.9 and 10):
-#   - does the unplanned kernel already skip loads the source does not skip?
-#   - do staged tests make each column's load wait for the previous test?
-#   - does Q1 keep its group totals in local memory (acc=index) or registers (switch)?
-#   - does --narrow remove 64-bit instructions from the per-row loop?
-#   - memory-bound or instruction-bound (Nsight Compute "SpeedOfLight")?
-#
-# The binaries come from CuPy's own NVRTC compile (CuPy caches each compiled
-# kernel in a .cubin file with a header of its own; the ELF image inside is
-# extracted to kernel.cubin), so they are exactly what the benchmarks ran and
-# no host compiler is involved. cuobjdump and ncu come with the CUDA toolkit.
-# Every step is optional: a missing tool is reported, not fatal.
 set -uo pipefail
 
 D="${1:?usage: scripts/inspect_gpu.sh DATA_DIR [OUT_DIR]}"
@@ -48,8 +29,6 @@ for entry in "${CONFIGS[@]}"; do
     cached="$(find "$dir/cupy_cache" -name '*.cubin' 2>/dev/null | head -1)"
     cubin=""
     if [ -n "$cached" ]; then
-        # CuPy's cache file is not a bare cubin (the third run's cuobjdump said
-        # "does not contain device code"): cut it at the ELF header.
         cubin="$dir/kernel.cubin"
         python - "$cached" "$cubin" <<'PY2' || cubin=""
 import sys
@@ -75,7 +54,6 @@ PY2
     fi
 done
 
-# One line per kernel: registers, local memory, and SASS instruction counts.
 python - "$OUT" <<'PY' | tee "$OUT/summary.txt"
 import re, sys
 from pathlib import Path

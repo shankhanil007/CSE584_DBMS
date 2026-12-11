@@ -29,7 +29,7 @@ from packedjit import codegen, twin
 __version__ = "fake-0"
 
 _SCALARS = {"int": np.int32, "long long": np.int64}
-launches: list[dict] = []  # every launch, for tests to inspect
+launches: list[dict] = []
 
 
 class ndarray:
@@ -91,10 +91,6 @@ class RawKernel:
         nblocks, nthreads = int(grid[0]), int(block[0])
         twin.check_launch(self.kernel, nthreads)
         if codegen.uses_sync(self.kernel.source):
-            # The twin runs a cooperative kernel with one OS thread per CUDA
-            # thread, which is slow for hundreds of blocks. The grid-stride
-            # loop makes the answer independent of the number of blocks
-            # (tests/test_kernels.py checks this), so run at most two.
             nblocks = min(nblocks, MAX_COOPERATIVE_BLOCKS)
         self.fn(*c_args, nblocks, nthreads)
 

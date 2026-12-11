@@ -49,7 +49,6 @@ from .catalog import Catalog
 from .codegen import Options
 
 SUITES = ("levels", "planner", "reduce", "cache", "core", "duckdb", "cudf", "sirius", "endtoend")
-# The planner's configuration in the third GPU run (lowest regret, section 9.11).
 PLANNER_CHOICE = Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True, split="warp",
                          narrow=True)
 WARMUP = 5
@@ -91,8 +90,6 @@ def default_configs() -> list[Config]:
         Config(opt("C", late_unpack=True)),
         Config(opt("C", encoded_predicates=True, late_unpack=True)),
         Config(opt("C", encoded_predicates=True, late_unpack=True, const_args=True)),
-        # Added after the second GPU run: 32-bit arithmetic, and GROUP BY
-        # totals indexed by group (the old code) against the new switch.
         Config(opt("P", narrow=True)),
         Config(opt("C", narrow=True)),
         Config(opt("C", encoded_predicates=True, late_unpack=True, narrow=True)),
@@ -104,28 +101,24 @@ def planner_configs() -> list[Config]:
     """E1: each rule added in turn, every order, and the comparisons around them."""
     every = dict(late_unpack=True, plan="warp", merge_ranges=True, zone_skip=True)
     return [
-        Config(Options("P")),  # plain columns, no rules
-        Config(Options("P", **every)),  # plain columns, every rule that applies
-        Config(Options("C")),  # packed, no rules (the naive kernel)
-        Config(Options("C", late_unpack=True)),  # rule 4 alone
-        Config(Options("C", late_unpack=True, plan="sql")),  # staged, query order
-        Config(Options("C", late_unpack=True, plan="selectivity")),  # midterm prototype's order
-        Config(Options("C", late_unpack=True, plan="rank")),  # per-thread cost order
-        Config(Options("C", late_unpack=True, plan="warp")),  # rules 1 and 4
-        Config(Options("C", True, True, plan="warp")),  # + rule 3
-        Config(Options("C", True, True, plan="warp", merge_ranges=True)),  # + rule 2
-        Config(Options("C", True, **every)),  # + rule 5: all five
-        Config(Options("A", **every), "uniform"),  # all rules, encoding read at run time
-        # Added after the second GPU run (SF 10): tests grouped where a split
-        # would not drop half the warps, and 32-bit arithmetic. Every config
-        # with zone skipping above now tests the zone map once per chunk;
-        # "zone:row" keeps the per-row test of the earlier runs.
-        Config(Options("C", True, zone_check="row", **every)),  # exactly the all-rules kernel of both GPU runs
-        Config(Options("C", True, split="warp", **every)),  # the planner's choice now
-        Config(Options("C", True, split="warp", narrow=True, **every)),  # + 32-bit
-        Config(Options("C", narrow=True)),  # naive packed, 32-bit
-        Config(Options("P", narrow=True)),  # plain, 32-bit index
-        Config(Options("A", split="warp", **every), "uniform"),  # specialization with the new planner
+        Config(Options("P")),
+        Config(Options("P", **every)),
+        Config(Options("C")),
+        Config(Options("C", late_unpack=True)),
+        Config(Options("C", late_unpack=True, plan="sql")),
+        Config(Options("C", late_unpack=True, plan="selectivity")),
+        Config(Options("C", late_unpack=True, plan="rank")),
+        Config(Options("C", late_unpack=True, plan="warp")),
+        Config(Options("C", True, True, plan="warp")),
+        Config(Options("C", True, True, plan="warp", merge_ranges=True)),
+        Config(Options("C", True, **every)),
+        Config(Options("A", **every), "uniform"),
+        Config(Options("C", True, zone_check="row", **every)),
+        Config(Options("C", True, split="warp", **every)),
+        Config(Options("C", True, split="warp", narrow=True, **every)),
+        Config(Options("C", narrow=True)),
+        Config(Options("P", narrow=True)),
+        Config(Options("A", split="warp", **every), "uniform"),
     ]
 
 
@@ -146,7 +139,7 @@ def _measure(backend: str, kernel, bound, cat, layout, repeats: int):
     """Return ``(raw result, compile seconds, [run seconds])``."""
     if backend == "twin":
         compile_s = twin.compile_seconds(kernel)
-        twin.build(kernel)  # load it now, so no run below includes a compile
+        twin.build(kernel)
         runs = []
         for _ in range(repeats):
             start = time.perf_counter()
@@ -156,7 +149,7 @@ def _measure(backend: str, kernel, bound, cat, layout, repeats: int):
     if backend == "cuda":
         gpu = engine.gpu_runtime()
         compile_s = gpu.compile_seconds(kernel)
-        gpu.run(kernel, bound, cat, layout, repeats=WARMUP)  # warm-up: transfers columns, first launches
+        gpu.run(kernel, bound, cat, layout, repeats=WARMUP)
         raw, runs = gpu.run(kernel, bound, cat, layout, repeats=repeats)
         return raw, compile_s, runs
     raise ValueError(f"bench backend must be 'twin' or 'cuda', got {backend!r}")
@@ -183,8 +176,6 @@ def run_matrix(cat: Catalog, backend: str = "twin", query_names=None, configs=No
             for cfg in configs:
                 opt = cfg.options
                 layout = codegen.layout_for(opt, cfg.layout)
-                # Bind, plan and generate (no compile): the median of 5, after a
-                # first call that reads the zone maps from disk.
                 times = []
                 for _ in range(6):
                     start = time.perf_counter()
@@ -238,9 +229,6 @@ def run_matrix(cat: Catalog, backend: str = "twin", query_names=None, configs=No
     return records
 
 
-# -- E3: kernel cache -------------------------------------------------------------
-
-
 def cache_stream(count: int, seed: int = 0) -> list[str]:
     """Q6 with different constants, as a stream of repeated query shapes."""
     rng = random.Random(seed)
@@ -265,7 +253,7 @@ def _compile_seconds(backend: str, kernel) -> float:
 
 def _run_once(backend: str, kernel, bound, cat) -> tuple:
     if backend == "twin":
-        twin.build(kernel)  # load it first, so the run time excludes compiling
+        twin.build(kernel)
         start = time.perf_counter()
         raw = twin.run(kernel, bound, cat)
         return raw, time.perf_counter() - start

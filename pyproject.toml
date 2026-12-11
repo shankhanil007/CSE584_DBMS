@@ -11,8 +11,6 @@ dependencies = ["numpy", "duckdb>=2.0.1", "sqlglot"]  # 2.0.1: the first DuckDB 
 
 [project.optional-dependencies]
 dev = ["pytest", "pandas"]  # pandas stands in for cuDF in the E2 baseline tests
-# Install CuPy on GPU machines only, picking the wheel that matches the CUDA
-# version there (for example cupy-cuda12x).
 
 [project.scripts]
 packedjit = "packedjit.cli:main"

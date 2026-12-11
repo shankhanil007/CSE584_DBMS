@@ -39,7 +39,6 @@ def test_counters_and_repeats(sorted_cat, fake_gpu):
     counts = np.zeros(len(kernel.columns), dtype=np.uint64)
     raw, seconds = gpu.run(kernel, bound, c, repeats=3, counters=counts)
     assert len(seconds) == 3 and all(s >= 0 for s in seconds)
-    # Counters and the result are reset before every repeat, not accumulated.
     work = planner.simulate(bound, c, kernel.plan, True, True)
     assert dict(zip(kernel.columns, counts.tolist())) == work.reads
     assert int(raw[0, 0]) == work.passed
@@ -54,14 +53,12 @@ def test_device_columns_are_cached_and_freed(cat, fake_gpu):
     gpu.run(codegen.generate(bound, cat, Options("C")), bound, cat)
     cached = len(gpu._device)
     gpu.run(codegen.generate(bound, cat, Options("C", True, True)), bound, cat)
-    assert len(gpu._device) == cached  # same columns, same layout: no new copies
+    assert len(gpu._device) == cached
     gpu.free()
     assert not gpu._device
 
 
 def test_scalar_sizes_are_checked(cat, fake_gpu):
-    # The stand-in rejects a scalar of the wrong size, as a real GPU would
-    # silently misread it. gpu.py must pass int32 for int and int64 for long long.
     bound = sqlfront.bind(queries.TPCH_Q6, cat)
     kernel = codegen.generate(bound, cat, Options("A"))
     fn = fake_gpu.RawModule(code=kernel.source)

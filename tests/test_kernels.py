@@ -37,7 +37,6 @@ def test_twin_matches_duckdb(cat, duck, name, options, layout):
 
 
 def test_q6_value(cat):
-    # Guards against every backend and the comparison being wrong together.
     _, rows = engine.run_query(queries.TPCH_Q6, cat, "twin")
     assert str(rows[0][0]) == "1193053.2253"
 
@@ -52,8 +51,6 @@ MINMAX_SQL = ("select l_shipmode, min(l_shipdate), max(l_extendedprice), sum(l_q
 @pytest.mark.parametrize("reduce", codegen.REDUCTIONS)
 @pytest.mark.parametrize("sql", [queries.TPCH_Q1, queries.TPCH_Q6, MINMAX_SQL], ids=["q1", "q6", "minmax"])
 def test_thread_count_does_not_change_the_answer(cat, sql, reduce, acc):
-    # The warp and block reductions run with one OS thread per CUDA thread
-    # and real barriers, so the shuffles and shared memory run as written.
     bound = sqlfront.bind(sql, cat)
     kernel = codegen.generate(bound, cat, Options("C", True, True, reduce=reduce, acc=acc))
     expected = numpy_ref.execute(bound, cat)
@@ -73,11 +70,10 @@ def test_reduction_code(cat):
         Options(reduce="grid")
     kernel = codegen.generate(bound, cat, Options("C"))
     with pytest.raises(ValueError):
-        twin.run(kernel, bound, cat, block=48)  # not a multiple of 32
+        twin.run(kernel, bound, cat, block=48)
 
 
 def test_block_reduction_falls_back_to_warp_when_shared_memory_is_short(cat):
-    # 4 groups x 6 slots x 32 warps x 8 bytes fits in 48 KiB; 64 x 6 x 32 x 8 does not.
     sql = ("select l_linenumber, l_returnflag, l_linestatus, count(*), sum(l_quantity), "
            "min(l_tax), max(l_tax), sum(l_discount) from lineitem "
            "group by l_linenumber, l_returnflag, l_linestatus")
@@ -93,7 +89,7 @@ def test_per_row_atomics_path(cat, duck, level):
     sql = ("select l_shipmode, min(l_shipdate), max(l_extendedprice), sum(l_quantity), count(*) "
            "from lineitem where l_tax < 0.05 group by l_shipmode")
     expected = duck.execute(sql).fetchall()
-    for limit in (0, 64):  # shared-result atomics, then per-thread accumulators
+    for limit in (0, 64):
         bound, rows = engine.run_query(sql, cat, "twin", Options(level, local_limit=limit))
         assert result.rows_match(bound, rows, expected)
     assert "atomicMin" in codegen.generate(bound, cat, Options(level, local_limit=0)).source
@@ -129,7 +125,7 @@ def test_encoded_predicates_compare_packed_values(cat):
     src = codegen.generate(bound, cat, Options("C", encoded_predicates=True)).source
     shifted = 8766 - cat.column("l_shipdate").base
     assert f"(r_l_shipdate >= {shifted}LL)" in src
-    assert "v_l_shipdate" not in src  # the date is never turned back into a value
+    assert "v_l_shipdate" not in src
 
 
 def test_late_unpack_reads_other_columns_after_the_filter(cat):
@@ -153,7 +149,6 @@ def test_const_args_share_one_kernel_across_constants(cat, duck):
         kernel = codegen.generate(bound, cat, Options("C", encoded_predicates=True, const_args=True))
         rows = result.finalize(bound, twin.run(kernel, bound, cat), cat)
         assert result.rows_match(bound, rows, duck.execute(sql).fetchall())
-        # Compare the code only: the first line is a comment holding the SQL.
         kernels.append(kernel.source.split("\n", 1)[1])
     assert kernels[0] == kernels[1]
 
@@ -168,8 +163,6 @@ def test_invalid_options():
 
 
 def test_synthetic_columns_with_awkward_encodings(tmp_path):
-    # Width 0, width 32, a negative base, a width that straddles words, and a
-    # row count that is not a multiple of 64 or of the chunk size.
     n = 1003
     rng = np.random.default_rng(5)
     raw = {
@@ -202,7 +195,6 @@ def test_synthetic_columns_with_awkward_encodings(tmp_path):
 
 
 NARROW_SQL = [queries.TPCH_Q1, queries.TPCH_Q6, MINMAX_SQL,
-              # constants outside the packed range: a 32-bit code against a 64-bit literal
               "select count(*), sum(l_quantity) from lineitem where l_quantity > -5 and l_discount < 0.5",
               "select count(*) from lineitem where l_quantity >= 0 and l_quantity < 1"]
 
@@ -225,8 +217,8 @@ def test_narrow_code_and_fallback(cat, monkeypatch):
     opt = Options("C", True, True, plan="warp", merge_ranges=True, narrow=True)
     src = codegen.generate(bound, cat, opt).source
     assert "for (unsigned int i" in src and "const unsigned int r_l_shipdate" in src
-    assert "((unsigned int)(r_l_discount - 5u) > 2u)" in src  # packed test in 32 bits
-    assert "v_l_extendedprice * v_l_discount" in src and "long long acc[" in src  # sums stay 64-bit
+    assert "((unsigned int)(r_l_discount - 5u) > 2u)" in src
+    assert "v_l_extendedprice * v_l_discount" in src and "long long acc[" in src
     assert codegen.narrow_fits(cat, ["l_orderkey"], "C")
     monkeypatch.setattr(codegen, "narrow_fits", lambda *a: False)
     src = codegen.generate(bound, cat, opt).source
@@ -245,9 +237,9 @@ def test_narrow_fits_bounds():
         def column(self, name):
             return Col(self._w)
 
-    assert codegen.narrow_fits(Cat(60_000_000, 26), ["x"], "C")  # TPC-H SF 10, l_orderkey
-    assert not codegen.narrow_fits(Cat(200_000_000, 26), ["x"], "C")  # 5.2e9 bits
-    assert codegen.narrow_fits(Cat(200_000_000, 26), ["x"], "P")  # only the index matters
+    assert codegen.narrow_fits(Cat(60_000_000, 26), ["x"], "C")
+    assert not codegen.narrow_fits(Cat(200_000_000, 26), ["x"], "C")
+    assert codegen.narrow_fits(Cat(200_000_000, 26), ["x"], "P")
     assert not codegen.narrow_fits(Cat(2**31 - 100, 1), ["x"], "P")
 
 

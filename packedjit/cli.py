@@ -185,14 +185,14 @@ def cmd_bench(args) -> int:
             try:
                 records = baselines.run_sirius(cat, queries_, args.repeats, args.workdir)
             except baselines.SiriusUnavailable as err:
-                print(f"Sirius is not available: {err}\nNothing timed (see NEXT_STEPS.md).")
+                print(f"Sirius is not available: {err}\nNothing timed (see the README).")
                 return 1
         elif args.suite == "endtoend":
             records = baselines.run_endtoend(cat, queries_, bench.PLANNER_CHOICE, args.backend, args.repeats)
         else:
             cudf = baselines.import_cudf()
             if cudf is None:
-                print("cudf is not installed (or cannot load); see NEXT_STEPS.md. Skipped.")
+                print("cudf is not installed (or cannot load); see the README. Skipped.")
                 return 0
             records = baselines.run_frames(cat, queries_, cudf, "cudf", args.repeats)
     else:

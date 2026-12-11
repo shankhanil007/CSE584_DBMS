@@ -18,7 +18,6 @@ from .sqlfront import days_to_date
 
 MAX_GROUP_CARD = 64
 
-# Every level, with each flag on and off somewhere, and both layouts for A.
 CONFIGS: list[tuple[codegen.Options, str | None]] = [
     (codegen.Options("P"), None),
     (codegen.Options("P", late_unpack=True, const_args=True), None),
@@ -30,15 +29,12 @@ CONFIGS: list[tuple[codegen.Options, str | None]] = [
     (codegen.Options("C", late_unpack=True), None),
     (codegen.Options("C", encoded_predicates=True, late_unpack=True, const_args=True), None),
     (codegen.Options("C", encoded_predicates=True, local_limit=0), None),
-    # The planner: staged filters in every order, merged range tests, block
-    # skipping and unpack counting, with and without constants as arguments.
     (codegen.Options("P", plan="sql", merge_ranges=True), None),
     (codegen.Options("A", late_unpack=True, plan="rank", zone_skip=True), "chunked"),
     (codegen.Options("C", plan="selectivity", merge_ranges=True, zone_skip=True), None),
     (codegen.Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True,
                      count_unpacks=True), None),
     (codegen.Options("C", True, True, True, plan="warp", merge_ranges=True, zone_skip=True), None),
-    # Grouped tests (split="warp"), 32-bit kernels, and GROUP BY totals indexed by group.
     (codegen.Options("C", True, True, plan="warp", merge_ranges=True, zone_skip=True, split="warp",
                      narrow=True), None),
     (codegen.Options("P", late_unpack=True, plan="sql", split="warp", narrow=True), None),
@@ -58,28 +54,25 @@ class QueryGenerator:
         self.dicts = [c for c in cols if c.kind == "dict"]
         self.small = [c for c in cols if c.cardinality_bound <= MAX_GROUP_CARD]
 
-    # literals -------------------------------------------------------------
 
     def literal(self, col, value: int) -> str:
         if col.kind == "date":
             return f"date '{days_to_date(value).isoformat()}'"
         if col.kind == "decimal" and self.rng.random() < 0.2:
-            # One digit finer than the column's scale.
             return str(Decimal(value * 10 + self.rng.randrange(10)).scaleb(-col.scale - 1))
         return str(Decimal(value).scaleb(-col.scale)) if col.scale else str(value)
 
     def value_near(self, col) -> int:
         span = max(col.max - col.min, 1)
-        if self.rng.random() < 0.1:  # sometimes just outside the column's range
+        if self.rng.random() < 0.1:
             return self.rng.choice([col.min - 1 - self.rng.randrange(3), col.max + 1 + self.rng.randrange(3)])
         return col.min + self.rng.randrange(span + 1)
 
     def string(self, col) -> str:
         if self.rng.random() < 0.15:
-            return self.rng.choice(["", "B", "MZZ", "ZZZ"])  # mostly absent from the dictionary
+            return self.rng.choice(["", "B", "MZZ", "ZZZ"])
         return self.rng.choice(col.dictionary)
 
-    # predicates -----------------------------------------------------------
 
     def comparison(self) -> str:
         r = self.rng
@@ -114,7 +107,6 @@ class QueryGenerator:
         joiner = r.choice([" and ", " and ", " or "])
         return "(" + joiner.join(self.predicate(depth + 1) for _ in range(r.randint(2, 3))) + ")"
 
-    # aggregates -----------------------------------------------------------
 
     def measure(self) -> str:
         r = self.rng
@@ -172,7 +164,7 @@ def check_query(sql: str, cat: Catalog, con, backend: str = "twin") -> list[Fail
     try:
         expected = con.execute(sql).fetchall()
     except duckdb.Error:
-        return []  # DuckDB rejects it (for example an overflow); nothing to compare
+        return []
     failures = []
     bound, rows = engine.run_query(sql, cat, "numpy")
     if not result.rows_match(bound, rows, expected):
@@ -185,7 +177,7 @@ def check_query(sql: str, cat: Catalog, con, backend: str = "twin") -> list[Fail
             label += "/atomic"
         try:
             _, rows = engine.run_query(sql, cat, backend, options, layout)
-        except Exception as err:  # report, and keep testing the other configurations
+        except Exception as err:
             failures.append(Failure(sql, label, f"{type(err).__name__}: {err}"))
             continue
         if not result.rows_match(bound, rows, expected):
@@ -205,7 +197,7 @@ def run(cat: Catalog, count: int, seed: int = 0, backend: str = "twin") -> tuple
             try:
                 sqlfront.bind(sql, cat)
             except sqlfront.OverflowRisk:
-                continue  # refused on purpose: 64-bit sums cannot hold it; draw another
+                continue
             except sqlfront.UnsupportedSQL as err:
                 failures.append(Failure(sql, "bind", str(err)))
             else:

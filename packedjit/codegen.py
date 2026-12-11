@@ -83,10 +83,9 @@ REDUCTIONS = ("thread", "warp", "block")
 ACC_MODES = ("switch", "index")
 ZONE_CHECKS = ("chunk", "row")
 WARP_MASK = "0xffffffffu"
-SHARED_LIMIT = 48 * 1024  # bytes of static shared memory a block may declare
+SHARED_LIMIT = 48 * 1024
 KERNEL_NAME = "packed_query"
 
-# Level A reads a column through its chunk metadata: three int64 per chunk.
 GENERIC_UNPACK = """\
 __device__ __forceinline__
 long long unpack_generic(const unsigned long long* data, const long long* meta,
@@ -109,16 +108,16 @@ class Options:
     encoded_predicates: bool = False
     late_unpack: bool = False
     const_args: bool = False
-    local_limit: int = 64  # most accumulators a thread keeps privately
-    plan: str = "off"  # "off" or a planner order: "sql", "selectivity", "rank", "warp"
+    local_limit: int = 64
+    plan: str = "off"
     merge_ranges: bool = False
     zone_skip: bool = False
     count_unpacks: bool = False
-    reduce: str = "block"  # "thread", "warp" or "block": see the module docstring
-    split: str = "each"  # "each" or "warp": which planner stages share one test
-    acc: str = "switch"  # "switch" or "index": how a row finds its group's totals
-    narrow: bool = False  # 32-bit row index and packed reads where the catalog shows they fit
-    zone_check: str = "chunk"  # "chunk" (once per chunk, skip it whole) or "row" (both GPU runs)
+    reduce: str = "block"
+    split: str = "each"
+    acc: str = "switch"
+    narrow: bool = False
+    zone_check: str = "chunk"
 
     def __post_init__(self):
         if self.level not in LEVELS:
@@ -161,8 +160,6 @@ class Options:
 class Param:
     ctype: str
     name: str
-    # What the runtime passes: ("data", col), ("meta", col), ("zone", col),
-    # ("chunk_shift",), ("n",), ("const", value), ("out",) or ("counters",).
     bind: tuple
 
 
@@ -237,10 +234,10 @@ class _Emitter:
     def __init__(self, cat: Catalog, opt: Options):
         self.cat = cat
         self.opt = opt
-        self.raw_used: set[str] = set()  # columns read as packed deltas
-        self.val_used: set[str] = set()  # columns read as logical values
-        self.consts: list[int] = []  # values of the k0, k1, ... arguments
-        self.narrow = False  # packed codes are 32-bit (set by generate)
+        self.raw_used: set[str] = set()
+        self.val_used: set[str] = set()
+        self.consts: list[int] = []
+        self.narrow = False
 
     def code_const(self, value: int) -> str:
         """A constant compared with a packed code."""
@@ -277,9 +274,6 @@ class _Emitter:
         if not isinstance(e.right, Const):
             return f"({self.expr(e.left)} {e.op} {self.expr(e.right)})"
         if self.opt.encoded_predicates and isinstance(e.left, Col):
-            # value <op> c  is  delta + base <op> c  is  delta <op> c - base.
-            # Both sides are signed 64-bit, so a constant outside the packed
-            # range still compares correctly.
             self.raw_used.add(e.left.name)
             base = self.cat.column(e.left.name).base
             return f"(r_{e.left.name} {e.op} {self.code_const(e.right.value - base)})"
@@ -296,7 +290,6 @@ def _specialized_reader(name: str, width: int, narrow: bool = False) -> str:
     mask = f"0x{(1 << width) - 1:x}ull"
     body = f"    const unsigned long long bit = (unsigned long long)i * {width};\n"
     if 64 % width == 0:
-        # The width divides 64, so no value crosses a word boundary.
         body += f"    return (long long)((data[bit >> 6] >> (bit & 63)) & {mask});\n"
     else:
         body += (
@@ -354,9 +347,7 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
     narrow = opt.narrow and narrow_fits(cat, columns, opt.level)
     em.narrow = narrow and opt.level == "C"
 
-    # 1. Generate the text of every step in kernel order, recording which
-    #    columns each step needs, packed ("raw") or as values.
-    steps: list[tuple] = []  # (kind, text, raw needs, value needs)
+    steps: list[tuple] = []
 
     def capture(kind: str, make) -> None:
         em.raw_used, em.val_used = set(), set()
@@ -372,8 +363,6 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
         if opt.zone_skip and plan.zone_columns:
             capture("zone", lambda: _zone_test(plan, em))
         for group in plan.stage_groups():
-            # One test per group: read every column of the group, then test
-            # them all at once. `|` keeps the compiler from short-circuiting.
             parts, raw, val = [], set(), set()
             for stage in group:
                 capture("stage", lambda st=stage: _stage_fail(st, cat, opt, em))
@@ -404,8 +393,6 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
     all_raw = acc_raw.union(*(st[2] for st in steps))
     all_val = acc_val.union(*(st[3] for st in steps))
 
-    # 2. Emit the loop body. Columns are read on first need; a packed read
-    #    is turned into a value only where a value is needed.
     declared_raw: set[str] = set()
     declared_val: set[str] = set()
 
@@ -459,8 +446,6 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
             loop.append(f"if (!{text}) continue;")
     loop += ensure(acc_raw, acc_val)
 
-    # Accumulate. `a` points at this row's group, in the thread's private
-    # array or, for many groups, straight into the shared result.
     if local:
         def update(a: str, exprs: list) -> list[str]:
             lines = []
@@ -475,9 +460,6 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
             return lines
 
         if gid_expr and opt.acc == "switch":
-            # Every index into acc is a constant, so the compiler can keep
-            # the totals in registers. Indexed by the run-time group number
-            # (acc == "index") the array lives in local memory (DRAM, cached).
             names = [None if e is None else f"e{s}" for s, e in enumerate(slot_exprs)]
             loop += [f"const long long {n} = {e};" for n, e in zip(names, slot_exprs) if n]
             loop.append(f"switch ({gid_expr}) {{")
@@ -488,7 +470,6 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
                 loop.append("}")
             loop.append("}")
         else:
-            # The kernels of both GPU runs (one group, or acc == "index").
             target = f"acc + {gid_expr} * {nslots}" if gid_expr else "acc"
             loop.append(f"long long* a = {target};")
             for s, slot in enumerate(bound.slots):
@@ -511,7 +492,6 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
                 fn = "atomicMin" if slot.func == "min" else "atomicMax"
                 loop.append(f"{fn}((long long*)(o + {s}), {slot_exprs[s]});")
 
-    # Parameters.
     params: list[Param] = []
     for name in columns:
         col = cat.column(name)
@@ -534,7 +514,6 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
     if opt.count_unpacks:
         params.append(Param("unsigned long long*", "cnt", ("counters",)))
 
-    # Assemble the source.
     src: list[str] = [f"// {' '.join(bound.sql.split())}", f"// level {opt.label}", ""]
     if plan is not None:
         src += [f"// {line}" for line in planner.describe(plan).splitlines()] + [""]
@@ -567,8 +546,6 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
         if opt.narrow:
             loop_head.insert(0, "// narrow requested, but the catalog shows 32 bits would not fit: 64-bit")
     if zone_text is not None and opt.zone_check == "chunk":
-        # Each block takes whole chunks; its warps still cover 32 aligned,
-        # consecutive rows, as planner.simulate assumes.
         t = "unsigned int" if narrow else "long long"
         rows = f"(({t})1 << chunk_shift)"
         loop_head = [f"const {t} nchunks = (({t})n + {rows} - 1) >> chunk_shift;",
@@ -612,7 +589,7 @@ def _reduction(bound: BoundQuery, reduce: str) -> list[str]:
     ngroups, nslots, slots = bound.ngroups, bound.nslots, bound.slots
     total = ngroups * nslots
     if reduce == "block" and 32 * total * 8 > SHARED_LIMIT:
-        reduce = "warp"  # the per-warp totals would not fit in shared memory
+        reduce = "warp"
 
     def flush(indent: str) -> list[str]:
         lines = [f"{indent}for (int g = 0; g < {ngroups}; ++g) {{",
@@ -631,9 +608,6 @@ def _reduction(bound: BoundQuery, reduce: str) -> list[str]:
     if reduce == "thread":
         return ["// Add this thread's totals to the shared result, once."] + flush("")
 
-    # Warp: after five shuffle steps, lane 0 holds the warp's totals. Lanes
-    # whose source lane is past the warp get their own value back, which
-    # only ever reaches lanes other than 0.
     lines = ["// Combine the totals of the warp's 32 threads; lane 0 ends up with them.",
              "#pragma unroll",
              "for (int d = 16; d > 0; d >>= 1) {",
@@ -647,8 +621,6 @@ def _reduction(bound: BoundQuery, reduce: str) -> list[str]:
     if reduce == "warp":
         return lines + ["if ((threadIdx.x & 31) == 0) {"] + flush("    ") + ["}"]
 
-    # Block: lane 0 of every warp leaves its totals in shared memory, and
-    # thread 0 folds them into its own (warp 0's) and updates the result.
     lines += [
         "// Combine the warps of the block through shared memory; thread 0 adds the block's totals.",
         f"__shared__ long long warp_acc[32 * {total}];  // at most 32 warps per block",
@@ -688,7 +660,6 @@ def _stage_fail(stage: "planner.Stage", cat: Catalog, opt: Options, em: _Emitter
             return f"((unsigned int)({x} - {lo}u) > {hi - lo}u)"
         if opt.const_args:
             k_lo, k_span = em._const(lo), em._const(hi - lo)
-            # A negative span (an empty range) must reject every row.
             return f"({k_span} < 0 || (unsigned long long)({x} - {k_lo}) > (unsigned long long){k_span})"
         return f"((unsigned long long)({x} - {_lit(lo)}) > {hi - lo}ull)"
     parts = []

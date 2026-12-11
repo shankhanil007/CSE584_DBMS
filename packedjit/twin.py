@@ -61,8 +61,6 @@ static inline long long atomicMax(long long* p, long long v) {
 }
 """
 
-# Only for kernels whose threads cooperate: one OS thread per CUDA thread,
-# with barriers for __syncthreads (whole block) and __shfl_down_sync (warp).
 COOPERATIVE_SHIM = """\
 #include <pthread.h>
 struct twin_barrier {
@@ -102,14 +100,13 @@ static inline long long twin_shfl_down(unsigned int t, long long v, unsigned int
 DRIVER_NAME = "twin_run"
 _CTYPES = {"int": ctypes.c_int, "long long": ctypes.c_longlong}
 _build_dir: Path | None = None
-_loaded: dict[str, tuple] = {}  # source signature -> (function, compile seconds)
+_loaded: dict[str, tuple] = {}
 
 
 def twin_source(kernel: codegen.Kernel) -> str:
     """The full C++ translation unit: shim, kernel, driver."""
     decl = ", ".join(f"{p.ctype} {p.name}" for p in kernel.params)
     call = ", ".join(p.name for p in kernel.params)
-    # The thread's indices become the kernel's first two parameters.
     header = f"void {kernel.name}("
     if kernel.source.count(header) != 1:
         raise ValueError(f"expected one definition of {kernel.name} in the kernel source")
@@ -124,7 +121,6 @@ def twin_source(kernel: codegen.Kernel) -> str:
             "}\n"
         )
         return SHIM + "\n" + source + "\n" + driver
-    # The arguments go through statics, so a plain pthread function can run the kernel.
     statics = "".join(f"static {p.ctype} twin_arg_{p.name};\n" for p in kernel.params)
     stored = "".join(f"    twin_arg_{p.name} = {p.name};\n" for p in kernel.params)
     worker = (

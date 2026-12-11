@@ -27,7 +27,7 @@ from . import catalog as catalog_mod
 from . import encoder
 
 SOURCE_DB = "source.duckdb"
-MAX_DICTIONARY = 4096  # string columns with more distinct values are skipped
+MAX_DICTIONARY = 4096
 _DECIMAL = re.compile(r"DECIMAL\((\d+),\s*(\d+)\)")
 _INTEGERS = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER"}
 
@@ -45,7 +45,6 @@ def generate_tpch(db_path, sf: float) -> duckdb.DuckDBPyConnection:
 
 
 def _fetch_ints(con, table: str, expr: str) -> np.ndarray:
-    # ORDER BY rowid pins the row order, so separately fetched columns line up.
     sql = f"SELECT CAST({expr} AS BIGINT) AS v FROM {table} ORDER BY rowid"
     return con.execute(sql).fetchnumpy()["v"].astype(np.int64)
 
@@ -129,7 +128,7 @@ def prepare(out_dir, sf: float, table: str = "lineitem",
             chunk_shift: int = catalog_mod.DEFAULT_CHUNK_SHIFT,
             order: str = "tpch") -> catalog_mod.Catalog:
     """Generate TPC-H, then export and encode one table into ``out_dir``."""
-    parse_order(order)  # fail before the slow part
+    parse_order(order)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     con = generate_tpch(out_dir / SOURCE_DB, sf)

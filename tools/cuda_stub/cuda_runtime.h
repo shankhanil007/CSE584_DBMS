@@ -1,4 +1,3 @@
-// Minimal declarations so clang can type-check CUDA host+device code without the CUDA SDK.
 #pragma once
 #include <stddef.h>
 #define __host__ __attribute__((host))

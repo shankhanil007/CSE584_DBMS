@@ -13,8 +13,8 @@ def where(cat, condition):
 def test_q6_constants_are_folded(cat):
     b = bind(queries.TPCH_Q6, cat)
     assert b.where == Logic("and", (
-        Cmp(">=", Col("l_shipdate"), Const(8766)),  # 1994-01-01
-        Cmp("<", Col("l_shipdate"), Const(9131)),  # 1995-01-01
+        Cmp(">=", Col("l_shipdate"), Const(8766)),
+        Cmp("<", Col("l_shipdate"), Const(9131)),
         Cmp(">=", Col("l_discount", 2), Const(5, 2)),
         Cmp("<=", Col("l_discount", 2), Const(7, 2)),
         Cmp("<", Col("l_quantity"), Const(24)),
@@ -29,8 +29,6 @@ def test_q1_shape(cat):
     cutoff = sqlfront.date_to_days(datetime.date(1998, 9, 2))
     assert b.where == Cmp("<=", Col("l_shipdate"), Const(cutoff))
     assert [(g.col, g.card) for g in b.groups] == [("l_returnflag", 3), ("l_linestatus", 2)]
-    # count, sum_qty, sum_base_price, sum_disc_price, sum_charge, sum of discount:
-    # the three averages reuse sums where they can.
     assert b.nslots == 6
     assert b.slots[4].expr.scale == 6
     assert b.order_by == ((0, False), (1, False))
@@ -55,7 +53,6 @@ def test_date_arithmetic(cat, duck, text, expected):
 
 def test_constant_scale_is_reduced_to_keep_the_column_bare(cat):
     assert where(cat, "l_quantity < 24.00") == Cmp("<", Col("l_quantity"), Const(24))
-    # 24.5 cannot be written at scale 0, so the column is scaled up instead.
     assert where(cat, "l_quantity < 24.5") == Cmp(
         "<", Arith("*", Col("l_quantity"), Const(10, 1), 1), Const(245, 1))
 
@@ -65,10 +62,10 @@ def test_constant_on_the_left_is_flipped(cat):
 
 
 def test_strings_become_dictionary_codes(cat):
-    flag = Col("l_returnflag")  # dictionary: A, N, R
+    flag = Col("l_returnflag")
     assert where(cat, "l_returnflag = 'N'") == Cmp("==", flag, Const(1))
     assert where(cat, "l_returnflag = 'X'") == BoolConst(False)
-    assert where(cat, "l_returnflag <> 'X'") is None  # always true
+    assert where(cat, "l_returnflag <> 'X'") is None
     assert where(cat, "l_returnflag < 'N'") == Cmp("<", flag, Const(1))
     assert where(cat, "l_returnflag <= 'N'") == Cmp("<", flag, Const(2))
     assert where(cat, "l_returnflag > 'B'") == Cmp(">=", flag, Const(1))
@@ -109,9 +106,9 @@ def test_sums_that_could_overflow_64_bits_are_refused(tmp_path):
     n = 1000
     raw = {"big": ("int", 0, np.full(n, 2**31 - 1), None), "small": ("int", 0, np.arange(n), None)}
     cat = catalog.build(tmp_path, "t", raw, chunk_shift=6)
-    sqlfront.bind("select sum(big * small) from t", cat)  # 2^31 * 1000 * 1000 rows fits
+    sqlfront.bind("select sum(big * small) from t", cat)
     with pytest.raises(sqlfront.OverflowRisk):
-        sqlfront.bind("select sum(big * big * small) from t", cat)  # 2^62 * 1000 per row, times 1000 rows
+        sqlfront.bind("select sum(big * big * small) from t", cat)
     with pytest.raises(sqlfront.OverflowRisk):
-        sqlfront.bind("select count(*) from t where big * big * big > 0", cat)  # one product overflows
+        sqlfront.bind("select count(*) from t where big * big * big > 0", cat)
     assert issubclass(sqlfront.OverflowRisk, sqlfront.UnsupportedSQL)

@@ -30,17 +30,16 @@ NVRTC_OPTIONS = ("--std=c++14",)
 
 class GpuRuntime:
     def __init__(self):
-        import cupy  # imported here so the rest of the package works without it
+        import cupy
 
         self.cp = cupy
-        self._functions: dict[str, object] = {}  # source signature -> kernel function
-        self._device: dict[tuple, object] = {}  # (catalog path, layout, kind, column) -> device array
+        self._functions: dict[str, object] = {}
+        self._device: dict[tuple, object] = {}
 
-    # -- compiling ---------------------------------------------------------
 
     def _compile(self, source: str, name: str):
         module = self.cp.RawModule(code=source, options=NVRTC_OPTIONS)
-        module.compile()  # RawModule compiles lazily without this
+        module.compile()
         return module.get_function(name)
 
     def compile(self, kernel: codegen.Kernel):
@@ -61,7 +60,6 @@ class GpuRuntime:
         self._compile(source, kernel.name)
         return time.perf_counter() - start
 
-    # -- data --------------------------------------------------------------
 
     def _to_device(self, key: tuple, array: np.ndarray):
         if key not in self._device:
@@ -81,7 +79,7 @@ class GpuRuntime:
             elif isinstance(a, np.ndarray):
                 args.append(self._to_device((str(cat.path), layout, *p.bind), a))
             else:
-                args.append(a)  # NumPy scalars are passed by value
+                args.append(a)
         return tuple(args)
 
     def free(self) -> None:
@@ -92,7 +90,6 @@ class GpuRuntime:
     def synchronize(self) -> None:
         self.cp.cuda.get_current_stream().synchronize()
 
-    # -- running -----------------------------------------------------------
 
     def run(self, kernel: codegen.Kernel, bound: BoundQuery, cat: Catalog,
             layout: str | None = None, repeats: int = 1, block: int = DEFAULT_BLOCK,
@@ -125,7 +122,7 @@ class GpuRuntime:
             begin.record()
             fn((grid,), (block,), args)
             end.record()
-            end.synchronize()  # the launch returns before the kernel finishes
+            end.synchronize()
             seconds.append(self.cp.cuda.get_elapsed_time(begin, end) / 1e3)
         raw = self.cp.asnumpy(d_out).view(np.int64).reshape(bound.ngroups, bound.nslots)
         if counters is not None and d_counters is not None:

@@ -19,11 +19,11 @@ def test_round_trip_every_width(width):
     for n in (0, 1, 63, 64, 65, 127, 1000):
         values = rng.integers(0, 2**width, size=n, dtype=np.uint64)
         if n:
-            values[0] = 2**width - 1  # all bits set
+            values[0] = 2**width - 1
             values[-1] = 2**width - 1
         words = bitpack.pack(values, width)
         assert words.size == bitpack.packed_words(n, width)
-        assert words[-1] == 0  # padding word untouched
+        assert words[-1] == 0
         np.testing.assert_array_equal(bitpack.unpack(words, width, n), values)
 
 
@@ -36,8 +36,6 @@ def test_matches_bigint_reference(width):
 
 @pytest.mark.parametrize("width", [w for w in range(1, 33) if 64 % w])
 def test_values_that_cross_word_boundaries(width):
-    # Give every straddling value a distinct pattern with both end bits set,
-    # and everything else zero, so a wrong split shows up.
     n = 640
     idx = np.arange(n)
     crossing = (idx * width) % 64 + width > 64
@@ -76,10 +74,9 @@ def test_constant_column_has_width_zero():
 @pytest.mark.parametrize("n", [0, 1, 64, 100, 128, 1000])
 def test_chunked_round_trip(n):
     rng = np.random.default_rng(n)
-    # A sorted column gives each chunk a different base and a small width.
     values = np.sort(rng.integers(-1000, 10**6, size=n, dtype=np.int64))
     if n >= 128:
-        values[64:128] = 7  # a width-0 chunk in the middle
+        values[64:128] = 7
     words, meta = encoder.encode_chunked(values, 6)
     np.testing.assert_array_equal(encoder.decode_chunked(words, meta, n, 6), values)
 

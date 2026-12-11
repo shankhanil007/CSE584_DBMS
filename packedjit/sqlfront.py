@@ -43,9 +43,6 @@ class OverflowRisk(UnsupportedSQL):
 INT64_MAX = 2**63 - 1
 
 
-# -- expression tree ---------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class Col:
     name: str
@@ -60,7 +57,7 @@ class Const:
 
 @dataclass(frozen=True)
 class Arith:
-    op: str  # "+", "-" or "*"
+    op: str
     left: object
     right: object
     scale: int
@@ -68,14 +65,14 @@ class Arith:
 
 @dataclass(frozen=True)
 class Cmp:
-    op: str  # "<", "<=", ">", ">=", "==" or "!="
+    op: str
     left: object
     right: object
 
 
 @dataclass(frozen=True)
 class Logic:
-    op: str  # "and" or "or"
+    op: str
     args: tuple
 
 
@@ -110,14 +107,11 @@ def columns_of(expr) -> list[str]:
     return seen
 
 
-# -- bound query -------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class Slot:
     """One accumulator kept per group. Slot 0 is always the row count."""
 
-    func: str  # "count", "sum", "min" or "max"
+    func: str
     expr: object = None
 
 
@@ -133,22 +127,22 @@ class GroupKey:
 @dataclass(frozen=True)
 class Output:
     name: str
-    kind: str  # "group", "count", "sum", "min", "max" or "avg"
-    index: int  # group key number for "group", otherwise slot number
+    kind: str
+    index: int
     scale: int = 0
-    value_kind: str = "num"  # "num", "date" or "dict": how to present the value
-    col: str | None = None  # the dictionary column when value_kind is "dict"
+    value_kind: str = "num"
+    col: str | None = None
 
 
 @dataclass(frozen=True)
 class BoundQuery:
     sql: str
     table: str
-    where: object  # boolean expression or None
+    where: object
     groups: tuple[GroupKey, ...]
     slots: tuple[Slot, ...]
     outputs: tuple[Output, ...]
-    order_by: tuple[tuple[int, bool], ...]  # (output number, descending)
+    order_by: tuple[tuple[int, bool], ...]
 
     @property
     def ngroups(self) -> int:
@@ -177,9 +171,6 @@ class BoundQuery:
                 if c not in cols:
                     cols.append(c)
         return cols
-
-
-# -- constants met while binding ---------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -252,7 +243,6 @@ def _rescale(e, digits: int):
         return e
     if isinstance(e, Const):
         return Const(e.value * 10**digits, e.scale + digits)
-    # Multiply by 1.0 written at scale `digits`.
     return Arith("*", e, Const(10**digits, digits), e.scale + digits)
 
 
@@ -263,8 +253,6 @@ def _align(left, right):
     if left.scale > right.scale:
         right, left = _align(right, left)
         return left, right
-    # left has the smaller scale. Prefer shrinking a constant on the right,
-    # which leaves a bare column bare (0.50 against scale 1 becomes 5).
     digits = right.scale - left.scale
     if isinstance(right, Const) and right.value % 10**digits == 0:
         return left, Const(right.value // 10**digits, left.scale)
@@ -275,7 +263,6 @@ class _Binder:
     def __init__(self, cat: Catalog):
         self.cat = cat
 
-    # scalars ---------------------------------------------------------------
 
     def scalar(self, node):
         """Bind a value expression. May return a _Date, _Interval or _Str."""
@@ -350,7 +337,6 @@ class _Binder:
             return Const(value, left.scale)
         return Arith(op, left, right, left.scale)
 
-    # booleans --------------------------------------------------------------
 
     def boolean(self, node):
         if isinstance(node, exp.Paren):
@@ -382,7 +368,7 @@ class _Binder:
 
     @staticmethod
     def logic(op, args):
-        absorbing = op == "or"  # "or" is decided by a True, "and" by a False
+        absorbing = op == "or"
         flat = []
         for a in args:
             if isinstance(a, BoolConst):
@@ -410,7 +396,6 @@ class _Binder:
             else:
                 raise UnsupportedSQL(f"column {col.name} is not a string column")
         for side in (left, right):
-            # Codes from different dictionaries are not comparable.
             if isinstance(side, Col) and self.cat.column(side.name).kind == "dict":
                 raise UnsupportedSQL(f"column {side.name} can only be compared with a string")
         left, right = self.lower(left, left_node), self.lower(right, right_node)
@@ -441,7 +426,6 @@ class _Binder:
             return Cmp(">=", col, Const(hi))
         return Cmp(">=", col, Const(lo))
 
-    # the whole query -------------------------------------------------------
 
     def value_kind(self, e) -> tuple[str, str | None]:
         if isinstance(e, Col):
@@ -496,7 +480,7 @@ class _Binder:
             return slots.index(s)
 
         outputs: list[Output] = []
-        texts: list[str] = []  # the SQL text of each output, for ORDER BY
+        texts: list[str] = []
         for item in tree.expressions:
             node = item.this if isinstance(item, exp.Alias) else item
             name = item.alias if isinstance(item, exp.Alias) else node.sql()

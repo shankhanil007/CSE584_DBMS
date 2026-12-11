@@ -62,25 +62,16 @@ WARMUP = 5
 FIELDS = ["query", "system", "data_order", "detail", "rows", "run_ms_min", "run_ms_median", "repeats",
           "data_bytes", "correct"]
 
-# Sirius by default claims 95% of GPU memory and pins 90% of host RAM, too
-# much for a 12 GB laptop GPU under WSL. Keys from docs/super-sirius/configuration.md.
 SIRIUS_GPU_FRACTION = float(os.environ.get("PACKEDJIT_SIRIUS_GPU_FRACTION", "0.8"))
 SIRIUS_HOST_BYTES = os.environ.get("PACKEDJIT_SIRIUS_HOST_BYTES", "4Gi")
-# ``LOAD sirius`` downloads the GPU backend (sirius_cuda13: 727 MB) on first use.
-# httpfs must be loaded first: without it DuckDB 2.0.1 downloads through its
-# built-in HTTP client, which rejects any response over 100 MiB. With httpfs,
-# http_timeout limits how long a transfer may stall (below 1 KB/s), not its total
-# time, so a long one only delays the error (4 tries on each of 2 servers). It is
-# per session and the loader installs through the database instance, so it is set
-# for both. Measured in PROJECT_CONTEXT.md section 9.14.
 SIRIUS_HTTP_TIMEOUT = int(os.environ.get("PACKEDJIT_SIRIUS_HTTP_TIMEOUT", "60"))
-SIRIUS_SETUP = ["install httpfs", "load httpfs",  # tests replace this to run without Sirius
+SIRIUS_SETUP = ["install httpfs", "load httpfs",
                 f"set global http_timeout = {SIRIUS_HTTP_TIMEOUT}",
                 f"set session http_timeout = {SIRIUS_HTTP_TIMEOUT}",
                 "install sirius", "load sirius"]
 SIRIUS_STATUS = ("driver_found", "cuda_driver_version", "backend", "backend_loaded", "gpu_execution",
                  "fallback_reason")
-PIN_FAILS_FOR_TESTS: list[str] = []  # tests put a failing statement here to exercise a failed pin
+PIN_FAILS_FOR_TESTS: list[str] = []
 
 _OPS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "<": operator.lt, "<=": operator.le,
         ">": operator.gt, ">=": operator.ge, "==": operator.eq, "!=": operator.ne}
@@ -134,7 +125,7 @@ def query_columns(cat: Catalog, queries) -> list[str]:
     for _, sql in queries:
         try:
             used.update(sqlfront.bind(sql, cat).columns)
-        except Exception:  # a query we cannot bind fails later, on its own
+        except Exception:
             continue
     return [c for c in cat.columns if c in used]
 
@@ -151,9 +142,6 @@ def _copy_lineitem(con, cat: Catalog, columns=None) -> None:
 
 def _check(cat, sql, rows, reference) -> bool:
     return result.rows_match(sqlfront.bind(sql, cat), [tuple(r) for r in rows], reference.execute(sql).fetchall())
-
-
-# -- DuckDB ----------------------------------------------------------------------
 
 
 def storage_summary(con) -> str:
@@ -215,9 +203,6 @@ def run_duckdb(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
         if own:
             shutil.rmtree(workdir, ignore_errors=True)
     return records
-
-
-# -- Sirius ----------------------------------------------------------------------
 
 
 def gpu_memory_used_mib() -> int | None:
@@ -414,7 +399,7 @@ def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
                         con.execute("set gpu_execution = true")
                     for stmt in PIN_FAILS_FOR_TESTS:
                         con.execute(stmt)
-                except duckdb.Error as err:  # for example out of GPU memory without compression
+                except duckdb.Error as err:
                     records += [_record(name, system, cat, f"pin_table failed: {_one_line(err)}", [], "", False)
                                 for name, _ in queries]
                     continue
@@ -424,7 +409,7 @@ def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
                 for name, sql in queries:
                     try:
                         rows, runs = _time(lambda: con.execute(sql).fetchall(), repeats)
-                    except duckdb.Error as err:  # not supported on the GPU (fallback is off)
+                    except duckdb.Error as err:
                         records.append(_record(name, system, cat, f"failed on GPU: {_one_line(err)}", [], pinned,
                                                False))
                         continue
@@ -449,15 +434,12 @@ def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
             reference.close()
     finally:
         con.close()
-        for f in (db, Path(str(db) + ".wal")):  # a copy of lineitem: several GB at SF 10
+        for f in (db, Path(str(db) + ".wal")):
             if f.exists():
                 f.unlink()
         if own:
             shutil.rmtree(workdir, ignore_errors=True)
     return records
-
-
-# -- our engine, timed like the systems above -----------------------------------------
 
 
 def run_endtoend(cat: Catalog, queries: list[tuple[str, str]], options, backend: str = "cuda",
@@ -487,9 +469,6 @@ def run_endtoend(cat: Catalog, queries: list[tuple[str, str]], options, backend:
         con.close()
 
 
-# -- DataFrame systems (cuDF; pandas stands in for tests) --------------------------
-
-
 def evaluate(expr, cols: dict):
     """Evaluate a bound expression over Series (cuDF or pandas) or arrays."""
     if isinstance(expr, Col):
@@ -499,8 +478,6 @@ def evaluate(expr, cols: dict):
     if isinstance(expr, BoolConst):
         return bool(expr.value)
     if isinstance(expr, Arith):
-        # Arithmetic in 64 bits, as in our kernels and DuckDB: int32 columns
-        # would otherwise overflow (Q1's price * (1 - discount) * (1 + tax)).
         return _OPS[expr.op](_wide(evaluate(expr.left, cols)), _wide(evaluate(expr.right, cols)))
     if isinstance(expr, Cmp):
         return _OPS[expr.op](evaluate(expr.left, cols), evaluate(expr.right, cols))
@@ -603,7 +580,7 @@ def import_cudf():
     try:
         import cudf  # noqa: F401
         return cudf
-    except Exception:  # ImportError, or a CUDA error while loading
+    except Exception:
         return None
 
 

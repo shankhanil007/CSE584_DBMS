@@ -68,7 +68,6 @@ def test_generated_kernels_compile_as_cuda(cat, sorted_cat, tmp_path, name, opt)
     for c in (cat, sorted_cat):
         bound = sqlfront.bind(queries.TPCH[name], c)
         src = tmp_path / f"{name}.cu"
-        # NVRTC compiles the source as is; the stub supplies the CUDA keywords.
         src.write_text(codegen.generate(bound, c, opt).source)
         check(src, "device", "-include", "cuda_runtime.h")
 

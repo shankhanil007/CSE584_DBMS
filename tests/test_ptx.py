@@ -24,8 +24,6 @@ def stats(cat, sql, opt):
 
 @pytest.mark.parametrize("reduce", codegen.REDUCTIONS)
 def test_group_totals_stay_out_of_local_memory(cat, reduce):
-    # Q1 has 6 groups x 6 totals. Indexed by the run-time group number they
-    # need a 288-byte local array; with the switch every index is constant.
     switch = stats(cat, queries.TPCH_Q1, Options("C", reduce=reduce))
     index = stats(cat, queries.TPCH_Q1, Options("C", reduce=reduce, acc="index"))
     assert switch["local_bytes"] == 0 and switch["ld_local"] == 0 and switch["st_local"] == 0

@@ -1,0 +1,136 @@
+packedjit - INSTALL
+===================
+
+packedjit is written in Python. There is no separate build step for the
+project itself: "pip install" below installs it. At run time it compiles C++
+and CUDA code that it generates:
+
+  - on a machine WITHOUT a GPU, the generated kernel is compiled as ordinary
+    C++ with your system's C++ compiler and run on the CPU ("twin" backend);
+  - on a machine WITH an NVIDIA GPU, it is compiled by NVRTC (NVIDIA's runtime
+    compiler, used through CuPy) and run on the GPU ("cuda" backend).
+
+Part A is enough to run every command and all tests on a laptop without a GPU.
+Part B adds the GPU. Part C (optional) adds the GPU baselines cuDF and Sirius.
+
+Tested on: macOS 15 (Apple clang, Python 3.14, no GPU) and Windows 11 + WSL2
+Ubuntu with an NVIDIA RTX 5070 Ti Laptop GPU (CUDA 12.9, CuPy 14.2).
+
+
+A. Basic installation (CPU only; Linux, macOS or WSL2)
+------------------------------------------------------
+
+A1. Python 3.10 or newer.
+
+    Check:      python3 --version
+    Ubuntu:     sudo apt update && sudo apt install -y python3 python3-venv python3-pip
+    macOS:      download the installer from https://www.python.org/downloads/
+                (or, with Homebrew:  brew install python)
+
+A2. A C++ compiler (used by the CPU "twin" backend and by the tests).
+
+    Ubuntu:     sudo apt install -y g++
+    macOS:      xcode-select --install
+    Check:      c++ --version
+
+A3. Unzip the submission and create a virtual environment inside it.
+
+    unzip packedjit.zip -d packedjit && cd packedjit     # or: cd into the unzipped folder
+    python3 -m venv .venv
+    source .venv/bin/activate
+
+A4. Install packedjit and its Python dependencies (from https://pypi.org):
+    numpy, duckdb (>= 2.0.1), sqlglot; for tests also pytest and pandas.
+
+    pip install --upgrade pip
+    pip install -e '.[dev]'
+
+    This also installs the "packedjit" command.
+
+A5. Internet access on first use. "packedjit prepare" generates TPC-H data
+    with DuckDB's tpch extension. DuckDB downloads that extension
+    automatically the first time from https://extensions.duckdb.org .
+    On a machine without internet, run "packedjit prepare" once on a machine
+    that has it and copy the output folder over.
+
+A6. Check the installation (about 3 minutes):
+
+    pytest
+
+    Every test should pass. The CUDA syntax and PTX tests are skipped (not
+    failed) when the machine's clang cannot compile CUDA or has no NVPTX
+    target; see part E. No test needs a GPU.
+
+    Quick smoke test (a few seconds):
+
+    packedjit prepare --sf 0.01 --out data/sf0.01
+    packedjit query --data data/sf0.01 --tpch q6 --check
+
+    The second command should print "matches DuckDB" and the revenue.
+
+
+B. GPU installation (Linux or WSL2 with an NVIDIA GPU)
+------------------------------------------------------
+
+B1. NVIDIA driver with CUDA 12 support.
+    Download: https://www.nvidia.com/Download/index.aspx
+    On WSL2, install the Windows driver only (it provides the GPU inside WSL):
+    https://docs.nvidia.com/cuda/wsl-user-guide/index.html
+    Check:      nvidia-smi
+
+    RTX 50-series (Blackwell) GPUs need CUDA 12.8 or newer.
+
+B2. CuPy for CUDA 12, together with NVIDIA's CUDA runtime libraries (NVRTC):
+
+    source .venv/bin/activate
+    pip install "cupy-cuda12x[ctk]"
+
+    If you already have the CUDA Toolkit installed
+    (https://developer.nvidia.com/cuda-downloads), "pip install cupy-cuda12x"
+    is enough. CuPy installation guide: https://docs.cupy.dev/en/stable/install.html
+
+    Check:      python -c "import cupy; print(cupy.cuda.runtime.getDeviceCount())"
+
+B3. Check the GPU backend:
+
+    packedjit prepare --sf 0.01 --out data/sf0.01
+    packedjit query --data data/sf0.01 --tpch q6 --backend cuda --check
+
+
+C. Optional: GPU baselines used in experiment E2
+------------------------------------------------
+
+C1. cuDF (RAPIDS), for "packedjit bench --suite cudf":
+
+    pip install --extra-index-url=https://pypi.nvidia.com cudf-cu12
+
+    Guide: https://docs.rapids.ai/install
+
+C2. Sirius, for "packedjit bench --suite sirius" and scripts/run_sirius.sh
+    (Linux or WSL2, NVIDIA GPU, DuckDB >= 2.0.1). Nothing to install by hand:
+    the code runs DuckDB's "INSTALL sirius; LOAD sirius", which downloads the
+    extension from https://extensions.duckdb.org . To check that Sirius can
+    use the GPU:
+
+    python -m packedjit.baselines /tmp/sirius_work /tmp/sirius_load.txt
+
+    Sirius documentation: https://github.com/sirius-db/sirius
+
+
+D. Optional: midterm prototype GPU benchmark
+--------------------------------------------
+
+prototype/benchmark_gpu.cu is a hand-written CUDA benchmark. It needs the CUDA
+Toolkit (nvcc, https://developer.nvidia.com/cuda-downloads):
+
+    cd prototype
+    python planner_and_packer.py && python verify_prototype.py
+    nvcc -O3 -arch=native benchmark_gpu.cu -o benchmark_gpu && ./benchmark_gpu
+
+
+E. Optional: PTX instruction counts
+-----------------------------------
+
+tests/test_ptx.py and tools/ptx_stats.py need a clang with the NVPTX target.
+macOS: brew install llvm. Ubuntu: sudo apt install -y clang llvm.
+Without it, those tests are skipped.

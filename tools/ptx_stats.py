@@ -33,7 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 STUB = ROOT / "tools" / "cuda_stub"
 CANDIDATES = ("/opt/homebrew/opt/llvm/bin/clang++", "/usr/local/opt/llvm/bin/clang++", "clang++")
-ARCH = "sm_89"  # the newest architecture every recent clang knows; enough for static counts
+ARCH = "sm_89"
 
 
 @functools.lru_cache(maxsize=1)

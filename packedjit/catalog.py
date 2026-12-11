@@ -25,7 +25,7 @@ import numpy as np
 from . import encoder
 
 CATALOG_FILE = "catalog.json"
-DEFAULT_CHUNK_SHIFT = 10  # 1024 rows per chunk
+DEFAULT_CHUNK_SHIFT = 10
 KINDS = ("int", "decimal", "date", "dict")
 LAYOUTS = ("plain", "uniform", "chunked")
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -34,14 +34,14 @@ _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 @dataclass
 class Column:
     name: str
-    kind: str  # one of KINDS
-    scale: int  # decimal digits after the point; 0 unless kind is "decimal"
+    kind: str
+    scale: int
     n: int
     min: int
     max: int
-    base: int  # uniform layout
-    width: int  # uniform layout
-    plain_dtype: str  # "int32" or "int64"
+    base: int
+    width: int
+    plain_dtype: str
     dictionary: list[str] | None = None
 
     @property
@@ -57,11 +57,10 @@ class Catalog:
     n: int
     chunk_shift: int
     columns: dict[str, Column]
-    skipped: dict[str, str] = field(default_factory=dict)  # column -> reason
-    order: str = "tpch"  # row order: "tpch", "sorted:<column>" or "shuffled:<seed>"
+    skipped: dict[str, str] = field(default_factory=dict)
+    order: str = "tpch"
     _cache: dict = field(default_factory=dict, repr=False, compare=False)
 
-    # -- loading -----------------------------------------------------------
 
     @classmethod
     def load(cls, path) -> "Catalog":
@@ -95,7 +94,6 @@ class Catalog:
             self._cache[filename] = np.load(self.path / filename)
         return self._cache[filename]
 
-    # -- column data -------------------------------------------------------
 
     def plain(self, name: str) -> np.ndarray:
         return self._load(f"{self.column(name).name}.plain.npy")

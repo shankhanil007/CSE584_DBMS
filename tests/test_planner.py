@@ -14,17 +14,12 @@ def plan_for(sql, cat, order="warp", **kw):
     return planner.make_plan(sqlfront.bind(sql, cat), cat, order, **kw)
 
 
-# -- plans ---------------------------------------------------------------------
-
-
 def test_q6_stages_merge_bounds_and_drop_what_the_catalog_proves(cat):
     plan = plan_for(Q6, cat, "selectivity")
     by_col = {s.col: s for s in plan.stages}
     assert set(by_col) == {"l_shipdate", "l_discount", "l_quantity"}
-    # Two bounds on ship date become one stage: [1994-01-01, 1995-01-01).
     assert (by_col["l_shipdate"].lo, by_col["l_shipdate"].hi) == (8766, 9130)
     assert (by_col["l_discount"].lo, by_col["l_discount"].hi) == (5, 7)
-    # quantity < 24 has no lower bound to test.
     assert (by_col["l_quantity"].lo, by_col["l_quantity"].hi) == (None, 23)
     assert plan.residual is None and not plan.never
 
@@ -41,7 +36,6 @@ def test_orders(cat):
     names = lambda p: [s.col for s in p.stages]  # noqa: E731
     assert names(plan_for(Q6, cat, "sql")) == ["l_shipdate", "l_discount", "l_quantity"]
     assert names(plan_for(Q6, cat, "selectivity")) == ["l_shipdate", "l_discount", "l_quantity"]
-    # Cheapest per thread: discount (4 bits) before quantity (6) before ship date (12).
     assert names(plan_for(Q6, cat, "rank")) == ["l_discount", "l_quantity", "l_shipdate"]
     with pytest.raises(ValueError):
         plan_for(Q6, cat, "random")
@@ -83,16 +77,12 @@ def test_catalog_proves_filters_true_or_false(cat, duck):
             assert result.rows_match(bound, rows, duck.execute(sql).fetchall())
 
 
-# -- generated code ------------------------------------------------------------
-
-
 def test_staged_kernel_tests_one_column_at_a_time(cat):
     bound = sqlfront.bind(Q6, cat)
     src = codegen.generate(bound, cat, Options("C", True, True, plan="selectivity")).source
     body = src.split("for (long long i")[1].splitlines()
     reads = [i for i, line in enumerate(body) if "= get_l_" in line]
     tests = [i for i, line in enumerate(body) if "continue;" in line]
-    # read, test, read, test, read, test, then the payload read.
     assert reads[0] < tests[0] < reads[1] < tests[1] < reads[2] < tests[2] < reads[3]
     assert "get_l_extendedprice" in body[reads[3]]
 
@@ -108,7 +98,7 @@ def test_merged_range_is_one_unsigned_test_on_packed_codes(cat):
 def test_zone_check_only_where_it_can_skip(cat, sorted_cat):
     bound = sqlfront.bind(Q6, cat)
     k = codegen.generate(bound, cat, Options("C", **ALL_RULES))
-    assert "z_l_" not in k.source  # TPC-H order: no chunk can be ruled out
+    assert "z_l_" not in k.source
     k = codegen.generate(sqlfront.bind(Q6, sorted_cat), sorted_cat, Options("C", **ALL_RULES))
     assert k.plan.zone_columns == ("l_shipdate",)
     assert "z_l_shipdate[2 * zc + 1] < 8766LL" in k.source
@@ -144,9 +134,6 @@ def test_planned_kernels_match_duckdb(cat, duck, level, order):
             assert result.rows_match(bound, rows, duck.execute(sql).fetchall()), (sql, opt.label)
 
 
-# -- unpack counts ---------------------------------------------------------------
-
-
 COUNT_CONFIGS = [
     Options("C"),
     Options("C", late_unpack=True),
@@ -177,9 +164,6 @@ def test_kernel_counters_equal_the_simulation(cat, sorted_cat, opt):
 
 
 def test_simulation_matches_the_midterm_prototype_method(sorted_cat):
-    # The prototype counted, per stage, the rows still alive (per thread) and
-    # the 32-row groups with any row alive (per warp). Recount it here
-    # independently and compare with planner.simulate.
     c = sorted_cat
     bound = sqlfront.bind(Q6, c)
     plan = plan_for(Q6, c, "selectivity")
@@ -209,30 +193,23 @@ def test_sorted_data_keeps_the_warp_saving_and_skips_chunks(cat, sorted_cat):
     assert srt.passed == tpch.passed
 
 
-# -- splitting stages into tests -----------------------------------------------
-
-
 def test_group_stages_splits_only_where_half_the_warps_drop_out():
-    assert planner.group_stages([1.0, 0.97, 0.73], "warp") == (0, 0, 0)  # shuffled Q6
-    assert planner.group_stages([1.0, 0.15, 0.15], "warp") == (0, 1, 1)  # sorted Q6
-    assert planner.group_stages([1.0, 0.5, 0.5], "warp") == (0, 1, 1)  # exactly half: split
-    assert planner.group_stages([1.0, 0.6, 0.29, 0.28], "warp") == (0, 0, 1, 1)  # relative to the test's start
+    assert planner.group_stages([1.0, 0.97, 0.73], "warp") == (0, 0, 0)
+    assert planner.group_stages([1.0, 0.15, 0.15], "warp") == (0, 1, 1)
+    assert planner.group_stages([1.0, 0.5, 0.5], "warp") == (0, 1, 1)
+    assert planner.group_stages([1.0, 0.6, 0.29, 0.28], "warp") == (0, 0, 1, 1)
     assert planner.group_stages([1.0, 0.97, 0.73], "each") == (0, 1, 2)
-    assert planner.group_stages([0.0, 0.0], "warp") == (0, 0)  # nothing alive: nothing to split
+    assert planner.group_stages([0.0, 0.0], "warp") == (0, 0)
     with pytest.raises(ValueError):
         planner.group_stages([1.0], "never")
 
 
 def test_grouping_follows_row_order(cat, sorted_cat):
-    # TPC-H order: almost every warp needs every filter column, so one test.
     shuffled_like = plan_for(Q6, cat, split="warp")
     assert shuffled_like.groups == (0, 0, 0)
-    # Sorted by ship date: testing ship date alone drops 85% of the warps.
     srt = plan_for(Q6, sorted_cat, split="warp")
     assert srt.stage_columns[0] == "l_shipdate" and srt.groups == (0, 1, 1)
-    # With block skipping the dead chunks never reach a test; the rest pass.
     assert plan_for(Q6, sorted_cat, split="warp", zone_skip=True).groups == (0, 0, 0)
-    # The default keeps one test per stage, as in both GPU runs.
     assert plan_for(Q6, sorted_cat).groups == (0, 1, 2)
 
 
@@ -250,9 +227,6 @@ def test_grouped_kernel_reads_a_test_s_columns_then_branches_once(cat, sorted_ca
 
 
 def test_grouping_never_reads_more_per_warp_than_one_test(cat, sorted_cat):
-    # A shared test reads its columns for every warp that reaches it, so its
-    # per-warp bits can exceed a split plan's only by what the split saved,
-    # and never exceed the unplanned kernel with late unpacking.
     from packedjit import variants
     for c in (cat, sorted_cat):
         for v in variants.q6_variants(c)[::3]:
@@ -261,9 +235,6 @@ def test_grouping_never_reads_more_per_warp_than_one_test(cat, sorted_cat):
             grouped = planner.simulate(bound, c, plan, True)
             fused = planner.simulate(bound, c, None, True)
             assert grouped.warp_bits_per_row <= fused.warp_bits_per_row + 1e-9, v.name
-
-
-# -- block skipping, once per chunk ----------------------------------------------
 
 
 def test_chunk_loop_skips_whole_chunks_at_any_launch_size(sorted_cat):
@@ -300,9 +271,6 @@ def test_row_zone_check_is_the_old_loop(sorted_cat):
         Options("C", **ALL_RULES, zone_check="block")
 
 
-# -- the fast order search against the model it implements ---------------------------
-
-
 def _random_stages(c, rng, k):
     cols = rng.choice(["l_shipdate", "l_discount", "l_quantity", "l_tax", "l_partkey", "l_extendedprice"], k,
                       replace=False)
@@ -312,7 +280,7 @@ def _random_stages(c, rng, k):
         a, b = sorted(int(x) for x in rng.integers(col.min, col.max + 1, 2))
         lo, hi = (a, b) if rng.random() < 0.7 else (None, b) if rng.random() < 0.5 else (a, None)
         if lo is not None and hi is not None and rng.random() < 0.1:
-            lo, hi = hi + 1, lo  # an empty range, as const_args kernels can have
+            lo, hi = hi + 1, lo
         sel = planner.estimate_selectivity(lo, hi, col.min, col.max)
         out.append(planner.Stage(str(name), lo, hi, sel, planner.read_bits(c, str(name), "C")))
     return out
@@ -359,18 +327,17 @@ def test_sampled_model_stays_close_and_skips_dead_chunks_exactly(sorted_cat):
         full = planner.WarpModel(stages, c, True)
         some = planner.WarpModel(stages, c, True, sample_chunks=20)
         assert len(some.weights) <= 20 and some.total == full.total == c.n
-        assert some.live == full.live  # the zone check is never sampled
+        assert some.live == full.live
         assert full.live == pytest.approx(weights[~planner._dead_chunks(stages, sels)].sum())
         assert some.weights.sum() == pytest.approx(some.live)
         assert some.reach(stages) == pytest.approx(full.reach(stages), abs=0.15)
 
 
 def test_order_search_cost_does_not_grow_with_the_number_of_orders(cat, monkeypatch):
-    # One pass over the chunks per subset of stages, never per order.
     import numpy as np
     calls = []
     real = planner._warp_prob_fast
     monkeypatch.setattr(planner, "_warp_prob_fast", lambda p: calls.append(1) or real(p))
     stages = _random_stages(cat, np.random.default_rng(3), 6)
     planner.order_stages(stages, "warp", cat, True, "warp")
-    assert len(calls) <= 2 ** 6 < 720  # 6! = 720 orders
+    assert len(calls) <= 2 ** 6 < 720

@@ -46,8 +46,6 @@ def pack(values, width: int) -> np.ndarray:
     if width == 0:
         return out
 
-    # 64 values fill exactly `width` words, so the layout repeats every 64
-    # values. Handle the 64 positions one at a time, each across all blocks.
     nblocks = (n + 63) // 64
     padded = np.zeros(nblocks * 64, dtype=np.uint64)
     padded[:n] = vals
@@ -56,7 +54,7 @@ def pack(values, width: int) -> np.ndarray:
     for j in range(64):
         word, shift = divmod(j * width, 64)
         packed[:, word] |= blocks[:, j] << np.uint64(shift)
-        if shift + width > 64:  # the value crosses into the next word
+        if shift + width > 64:
             packed[:, word + 1] |= blocks[:, j] >> np.uint64(64 - shift)
     used = (n * width + 63) // 64
     out[:used] = packed.reshape(-1)[:used]
@@ -76,8 +74,6 @@ def unpack_at(words: np.ndarray, width: int, index) -> np.ndarray:
     word = (bit >> np.uint64(6)).astype(np.intp)
     shift = bit & np.uint64(63)
     low = words[word] >> shift
-    # Shifting by (64 - shift) would be a shift by 64 when shift is 0, so
-    # split it into a shift by 1 and a shift by (63 - shift).
     high = (words[word + 1] << np.uint64(1)) << (np.uint64(63) - shift)
     return (low | high) & np.uint64((1 << width) - 1)
 

@@ -72,13 +72,10 @@ from .sqlfront import BoundQuery, Cmp, Col, Const, Logic, columns_of
 
 ORDERS = ("sql", "selectivity", "rank", "warp")
 SPLITS = ("each", "warp")
-SPLIT_KEEP = 0.5  # split only if at most this share of the group's warps reaches the next stage
+SPLIT_KEEP = 0.5
 WARP = 32
-SAMPLE_CHUNKS = 4096  # the warp model is evaluated on at most this many chunks (4 Mi rows)
-MAX_PERMUTE = 7  # exhaustive search over stage orders up to 7! = 5040
-
-
-# -- plan ----------------------------------------------------------------------
+SAMPLE_CHUNKS = 4096
+MAX_PERMUTE = 7
 
 
 @dataclass(frozen=True)
@@ -92,8 +89,8 @@ class Stage:
     col: str
     lo: int | None
     hi: int | None
-    est_sel: float  # estimated fraction of rows passing, from catalog min/max
-    bits: float  # bits unpacked per row when this column is read
+    est_sel: float
+    bits: float
 
     @property
     def empty(self) -> bool:
@@ -104,14 +101,14 @@ class Stage:
 class Plan:
     order: str
     stages: tuple[Stage, ...]
-    residual: object  # boolean expression tested after the stages, or None
-    never: bool  # some stage can never pass, so no row qualifies
-    always_true: tuple[str, ...]  # columns whose filter the catalog proves always true
-    est_thread_bits: float  # model estimate for this order, filters only
+    residual: object
+    never: bool
+    always_true: tuple[str, ...]
+    est_thread_bits: float
     est_warp_bits: float
-    zone_columns: tuple[str, ...] = ()  # stages whose zone map rules out some chunk
-    groups: tuple[int, ...] = ()  # per stage, the test it belongs to (consecutive, from 0)
-    warp_reach: tuple[float, ...] = ()  # per stage, estimated share of warps that reach it
+    zone_columns: tuple[str, ...] = ()
+    groups: tuple[int, ...] = ()
+    warp_reach: tuple[float, ...] = ()
 
     @property
     def stage_columns(self) -> list[str]:
@@ -295,8 +292,8 @@ class WarpModel:
         self.bit = {s.col: 1 << i for i, s in enumerate(self.stages)}
         n, rows = cat.nchunks, 1 << cat.chunk_shift
         bounds = [cat.zone_bounds(s.col) for s in self.stages]
-        self.zone_ok = {}  # per stage, can every chunk pass its zone check?
-        live = None  # chunks that block skipping keeps (None: all of them)
+        self.zone_ok = {}
+        live = None
         for s, (zmin, zmax) in zip(self.stages, bounds):
             ok = np.ones(zmin.shape, dtype=bool)
             if s.lo is not None:
@@ -329,7 +326,7 @@ class WarpModel:
             else:
                 self.sels.append(_pass_fraction(s, zmin, zmax) if chunks is None
                                  else _pass_fraction(s, zmin[chunks], zmax[chunks]))
-        self._alive: dict[int, object] = {0: 1.0}  # per chunk, the share of rows that pass these stages
+        self._alive: dict[int, object] = {0: 1.0}
         self._rows: dict[int, float] = {}
 
     def _share(self, mask: int):
@@ -387,7 +384,6 @@ class WarpModel:
                 return
             here = self.alive_rows(mask)
             reach = here / live
-            # The rule of group_stages, one stage at a time.
             if not path or split == "each" or (reach0 > 0.0 and reach <= SPLIT_KEEP * reach0):
                 rows, reach0, tests = here, reach, tests + 1
             for s in start:
@@ -474,24 +470,17 @@ def make_plan(bound: BoundQuery, cat: Catalog, order: str = "warp", level: str =
             if lo is None and hi is None:
                 always_true.append(name)
                 continue
-        # Without clipping an empty range stays a stage: the kernel must keep
-        # the same shape for any constants, and the test itself rejects every row.
         stages.append(Stage(name, lo, hi, sel, read_bits(cat, name, level, layout)))
 
     model = WarpModel(stages, cat, zone_skip)
     stages = order_stages(stages, order, cat, zone_skip, split, model)
     res = None if not residual else residual[0] if len(residual) == 1 else Logic("and", tuple(residual))
-    # Without clipping the kernel must work for any constants, so it checks
-    # every stage's zone map; otherwise only those that rule out a chunk.
     zone_cols = tuple(s.col for s in stages
                       if not clip or not model.zone_ok[s.col])
     reach = model.reach(stages)
     groups = group_stages(reach, split)
     return Plan(order, tuple(stages), res, never, tuple(always_true),
                 thread_cost(stages), model.cost(stages, groups), zone_cols, groups, tuple(reach))
-
-
-# -- what a kernel reads ---------------------------------------------------------
 
 
 def accumulation_columns(bound: BoundQuery) -> list[str]:
@@ -523,13 +512,13 @@ class Work:
     """What one kernel reads, counted exactly over the data."""
 
     n: int
-    bits: dict[str, float]  # bits per value read, per column
-    reads: dict[str, int]  # values read per column (per thread)
-    warp_reads: dict[str, int]  # 32-row groups that read the column
-    ngroups: int  # 32-row groups in the table
+    bits: dict[str, float]
+    reads: dict[str, int]
+    warp_reads: dict[str, int]
+    ngroups: int
     chunks_skipped: int
     nchunks: int
-    passed: int  # rows that reach the aggregation
+    passed: int
 
     @property
     def values_per_row(self) -> float:
@@ -616,7 +605,7 @@ def simulate(bound: BoundQuery, cat: Catalog, plan: Plan | None, late_unpack: bo
         if not late_unpack:
             read([c for c in cols if c not in plan.stage_columns], alive)
         for group in plan.stage_groups():
-            read([s.col for s in group], alive)  # one test reads all of its columns first
+            read([s.col for s in group], alive)
             for s in group:
                 v = value(s.col)
                 if s.lo is not None:
@@ -627,7 +616,7 @@ def simulate(bound: BoundQuery, cat: Catalog, plan: Plan | None, late_unpack: bo
             rcols = columns_of(plan.residual)
             read(rcols, alive)
             alive &= evaluate(plan.residual, {c: value(c) for c in rcols}, n)
-    read(cols, alive)  # the aggregation reads whatever is left
+    read(cols, alive)
     return Work(n, bits, reads, warp_reads, ngroups, skipped, cat.nchunks, int(alive.sum()))
 
 

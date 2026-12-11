@@ -23,7 +23,6 @@ def test_bench_matrix_on_twin(cat, tmp_path):
     assert all(r["correct"] for r in records)
     by_config = {r["config"]: r for r in records}
     assert by_config["C/uniform"]["data_bytes"] < by_config["P/plain"]["data_bytes"]
-    # Level A compiles to one kernel whatever the layout.
     assert by_config["A/uniform"]["signature"] == by_config["A/chunked"]["signature"]
     out = tmp_path / "bench.csv"
     bench.write_csv(records, out)
@@ -33,8 +32,8 @@ def test_bench_matrix_on_twin(cat, tmp_path):
 
 
 def test_break_even():
-    assert bench.break_even_runs(100, 1.0, 20, 1.5) == 160  # 80 ms extra, 0.5 ms saved per run
-    assert bench.break_even_runs(100, 2.0, 20, 1.5) is None  # slower per run: never
+    assert bench.break_even_runs(100, 1.0, 20, 1.5) == 160
+    assert bench.break_even_runs(100, 2.0, 20, 1.5) is None
     assert bench.break_even_runs(10, 1.0, 20, 1.5) == 0
 
 
@@ -56,7 +55,7 @@ def test_planner_suite_on_twin(cat):
     records = bench.run_matrix(cat, "twin", ["q6"], bench.planner_configs(), repeats=1)
     assert len(records) == len(bench.planner_configs()) and all(r["correct"] for r in records)
     by = {r["config"]: r for r in records}
-    assert by["C/uniform"]["values_per_row"] == 4.0  # naive: every column, every row
+    assert by["C/uniform"]["values_per_row"] == 4.0
     assert by["C+late+plan:warp/uniform"]["values_per_row"] < 1.5
     assert by["C+late+plan:rank/uniform"]["stage_order"].startswith("l_discount")
     assert by["P/plain"]["thread_bits_per_row"] == 128.0
@@ -85,11 +84,10 @@ def test_cache_suite_on_twin(cat):
 def test_q6_variants(cat, duck):
     vs = variants.q6_variants(cat)
     assert len(vs) == len(variants.FILTER_COUNTS) * len(variants.PASS_RATES)
-    assert vs == variants.q6_variants(cat)  # reproducible
+    assert vs == variants.q6_variants(cat)
     for v in vs:
         bound = sqlfront.bind(v.sql, cat)
         assert bound.where is not None
-    # A sample runs through the planner and matches DuckDB.
     records = bench.run_matrix(cat, "twin", [], bench.planner_configs()[-2:], 1, with_variants=True)
     assert all(r["correct"] for r in records)
     one_filter_1pct = next(r for r in records if r["query"] == "q6v_1f_1pct")
@@ -111,7 +109,7 @@ def test_cli_planner_commands(cat, sorted_cat, capsys):
     assert "unsigned long long" in capsys.readouterr().out
     assert cli.main(["variants", "--data", d]) == 0
     assert "q6v_5f_90pct" in capsys.readouterr().out
-    assert cli.main(["query", "--data", d, "--tpch", "q6", "--merge"]) == 2  # needs --plan
+    assert cli.main(["query", "--data", d, "--tpch", "q6", "--merge"]) == 2
 
 
 def test_baselines_answer_like_duckdb(cat):
@@ -132,7 +130,6 @@ def test_baselines_answer_like_duckdb(cat):
     frames = baselines.run_frames(cat, queries_ + extra, pandas, "pandas", repeats=1)
     assert len(duck) == 2 * len(queries_) and all(r["correct"] for r in duck)
     assert [r["system"] for r in duck] == ["duckdb-file"] * len(queries_) + ["duckdb"] * len(queries_)
-    # The two storages really differ: compressed on file, uncompressed in memory.
     assert "BitPacking" in duck[0]["detail"] and "Uncompressed" not in duck[0]["detail"].split(",")[3]
     assert "Uncompressed 100%" in duck[-1]["detail"]
     assert all(r["correct"] for r in frames), [r["query"] for r in frames if not r["correct"]]
@@ -176,9 +173,6 @@ def test_baseline_copies_follow_the_catalog_row_order(cat, sorted_cat):
 
 
 def test_sirius_harness_without_sirius(cat, tmp_path, monkeypatch):
-    # Sirius only loads on Linux with an NVIDIA GPU. With the extension
-    # statements removed, the same code path runs on plain DuckDB: copy,
-    # checkpoint, both pin modes, the CPU pass, and a query that fails.
     from packedjit import baselines
     monkeypatch.setattr(baselines, "SIRIUS_SETUP", [])
     monkeypatch.delenv("SIRIUS_CONFIG_FILE", raising=False)
@@ -194,7 +188,7 @@ def test_sirius_harness_without_sirius(cat, tmp_path, monkeypatch):
         assert not by_q["bad"]["correct"] and by_q["bad"]["run_ms_median"] == ""
         assert "failed on GPU" in by_q["bad"]["detail"]
     assert "usage_limit_fraction" in (tmp_path / "sirius.yaml").read_text()
-    assert not list(tmp_path.glob("*.duckdb"))  # the pinned copy is deleted
+    assert not list(tmp_path.glob("*.duckdb"))
     cols = baselines.query_columns(cat, bench.query_set(cat, None, True))
     assert len(cols) == 8 and "l_comment" not in cols and "l_orderkey" not in cols
     assert "q6" in baselines.format_table(recs)
@@ -217,8 +211,6 @@ def _fake_status(loaded, reason):
 
 
 def test_sirius_without_its_gpu_backend_is_unavailable(cat, tmp_path, monkeypatch, capsys):
-    # LOAD sirius succeeds even when the GPU backend did not install (2026-11-30
-    # run); sirius_status() is what tells. A macro plays its part here.
     import pytest
 
     from packedjit import baselines
@@ -231,19 +223,16 @@ def test_sirius_without_its_gpu_backend_is_unavailable(cat, tmp_path, monkeypatc
     monkeypatch.setattr(baselines, "SIRIUS_SETUP", _fake_status("true", "null"))
     assert baselines.check_sirius(tmp_path) == 0
     assert "Sirius GPU backend loaded" in capsys.readouterr().out
-    assert "usage_limit_fraction" in (tmp_path / "sirius.yaml").read_text()  # caps apply to the check too
-    monkeypatch.setattr(baselines, "SIRIUS_SETUP", ["select 1"])  # no sirius_status at all
+    assert "usage_limit_fraction" in (tmp_path / "sirius.yaml").read_text()
+    monkeypatch.setattr(baselines, "SIRIUS_SETUP", ["select 1"])
     assert baselines.check_sirius(tmp_path) == 1
 
 
 def test_sirius_download_setup():
-    # Plain SET reaches only this connection (http_timeout is session-scoped).
     import duckdb
 
     from packedjit import baselines
-    # Without httpfs DuckDB's HTTP client rejects responses over 100 MiB; the backend is 727 MB.
     assert baselines.SIRIUS_SETUP.index("load httpfs") < baselines.SIRIUS_SETUP.index("install sirius")
-    # http_timeout is how long a transfer may stall, on each of 8 tries: keep it short.
     if "PACKEDJIT_SIRIUS_HTTP_TIMEOUT" not in __import__("os").environ:
         assert baselines.SIRIUS_HTTP_TIMEOUT == 60
     sets = [s for s in baselines.SIRIUS_SETUP if "http_timeout" in s]
@@ -255,7 +244,7 @@ def test_sirius_download_setup():
         __import__("pytest").skip("httpfs is not installed")
     for s in sets:
         con.execute(s)
-    for c in (con, con.cursor()):  # this connection, and a new one on the same database
+    for c in (con, con.cursor()):
         assert int(c.execute("select current_setting('http_timeout')").fetchone()[0]) == baselines.SIRIUS_HTTP_TIMEOUT
 
 
@@ -269,11 +258,10 @@ def _logged(tmp_path, code):
 
 
 def test_sirius_check_saves_everything_it_prints(tmp_path, capsys):
-    # The second run's reason for skipping Sirius was never saved (2026-11-30).
     code, log = _logged(tmp_path, "import os, pathlib, sys; os.write(2, b'from C++ stderr\\n');"
                                   "print('status in', pathlib.Path.home() / 'x'); sys.exit(1)")
     assert code == 1
-    assert log.startswith("== Sirius check")  # run_sirius.sh looks for this line
+    assert log.startswith("== Sirius check")
     for text in ("from C++ stderr", "status in ~/x", "libnvidia-ml.so.1", "extensions before:", "extensions after:",
                  "the check failed (exit code 1)"):
         assert text in log
@@ -289,7 +277,6 @@ def test_sirius_check_records_a_crash(tmp_path):
 
 
 def test_sirius_check_records_an_interrupt(tmp_path):
-    # Ctrl-C during a stalled download.
     import signal
     import subprocess
     import sys
