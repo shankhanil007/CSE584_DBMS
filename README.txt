@@ -131,6 +131,9 @@ Full GPU runs, as used for our results (GPU machine):
 
     scripts/run_gpu.sh 10       # tests, data in three row orders, correctness, all suites (SF 10)
     scripts/run_sirius.sh 10    # Sirius vs DuckDB vs packedjit, three row orders
+    scripts/sirius_pin_test.sh data/sf10_tpch
+                                # checks that Sirius really uses its pinned GPU copy:
+                                # Q6 and Q1 unpinned, pinned (compression off, on), unpinned
 
 Each writes a folder under results/. To print every analysis table from one:
 
@@ -229,6 +232,7 @@ The pipeline, in the order a query goes through it:
 2.7 Scripts and tests
   scripts/run_gpu.sh        all GPU experiments, in order, into results/gpu-sf<SF>-<time>/.
   scripts/run_sirius.sh     the Sirius / DuckDB / packedjit comparison in three row orders.
+  scripts/sirius_pin_test.sh  the Sirius pin check (results/sirius-pin-*/pin_test.txt).
   tests/                    303 tests: bit packing, catalog, SQL binding, planner (against
                             an independent warp count), kernels on the CPU twin against DuckDB,
                             the GPU runtime against a CuPy stand-in (tests/fake_cupy.py), and
