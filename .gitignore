@@ -6,4 +6,3 @@ __pycache__/
 /results/
 .DS_Store
 *.bin
-prototype/benchmark_gpu

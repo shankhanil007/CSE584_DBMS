@@ -131,7 +131,6 @@ Full GPU runs, as used for our results (GPU machine):
 
     scripts/run_gpu.sh 10       # tests, data in three row orders, correctness, all suites (SF 10)
     scripts/run_sirius.sh 10    # Sirius vs DuckDB vs packedjit, three row orders
-    scripts/inspect_gpu.sh data/sf10_tpch results/inspect   # registers, SASS, Nsight (optional)
 
 Each writes a folder under results/. To print every analysis table from one:
 
@@ -227,16 +226,10 @@ The pipeline, in the order a query goes through it:
   packedjit/queries.py    TPC-H Q1 and Q6.
   packedjit/cli.py        main and cmd_*: the command line.
 
-2.7 Scripts, tools, tests and prototype
+2.7 Scripts and tests
   scripts/run_gpu.sh        all GPU experiments, in order, into results/gpu-sf<SF>-<time>/.
   scripts/run_sirius.sh     the Sirius / DuckDB / packedjit comparison in three row orders.
-  scripts/inspect_gpu.sh    registers, local memory and SASS of key kernels; Nsight Compute.
-  scripts/greatlakes.sbatch Slurm job for run_gpu.sh on a cluster (untested).
-  tools/ptx_stats.py        compile kernels to PTX with clang and count instructions.
-  tools/cuda_stub/          minimal CUDA declarations so clang can type-check kernels.
-  tests/                    332 tests: bit packing, catalog, SQL binding, planner (against an
-                            independent warp count), kernels on the CPU twin against DuckDB,
-                            the GPU runtime against a CuPy stand-in (tests/fake_cupy.py),
-                            CUDA syntax, PTX, and the experiment tools.
-  prototype/                the midterm planner prototype and hand-written GPU benchmark
-                            (see prototype/README.md).
+  tests/                    303 tests: bit packing, catalog, SQL binding, planner (against
+                            an independent warp count), kernels on the CPU twin against DuckDB,
+                            the GPU runtime against a CuPy stand-in (tests/fake_cupy.py), and
+                            the experiment tools.

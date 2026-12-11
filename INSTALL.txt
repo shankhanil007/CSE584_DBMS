@@ -57,9 +57,7 @@ A6. Check the installation (about 3 minutes):
 
     pytest
 
-    Every test should pass. The CUDA syntax and PTX tests are skipped (not
-    failed) when the machine's clang cannot compile CUDA or has no NVPTX
-    target; see part E. No test needs a GPU.
+    Every test should pass. No test needs a GPU.
 
     Quick smoke test (a few seconds):
 
@@ -115,22 +113,3 @@ C2. Sirius, for "packedjit bench --suite sirius" and scripts/run_sirius.sh
     python -m packedjit.baselines /tmp/sirius_work /tmp/sirius_load.txt
 
     Sirius documentation: https://github.com/sirius-db/sirius
-
-
-D. Optional: midterm prototype GPU benchmark
---------------------------------------------
-
-prototype/benchmark_gpu.cu is a hand-written CUDA benchmark. It needs the CUDA
-Toolkit (nvcc, https://developer.nvidia.com/cuda-downloads):
-
-    cd prototype
-    python planner_and_packer.py && python verify_prototype.py
-    nvcc -O3 -arch=native benchmark_gpu.cu -o benchmark_gpu && ./benchmark_gpu
-
-
-E. Optional: PTX instruction counts
------------------------------------
-
-tests/test_ptx.py and tools/ptx_stats.py need a clang with the NVPTX target.
-macOS: brew install llvm. Ubuntu: sudo apt install -y clang llvm.
-Without it, those tests are skipped.

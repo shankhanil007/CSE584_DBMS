@@ -91,29 +91,4 @@ packedjit bench --data "data/sf${SF}_tpch" --suite cudf --variants --repeats 25 
 gpu_state "after cudf"
 kill $TRACE 2>/dev/null || true  # it may have exited; the report must still run
 
-step "5. inside the kernels (SASS, registers, Nsight Compute if allowed)"
-for O in tpch sorted; do
-    scripts/inspect_gpu.sh "data/sf${SF}_${O}" "$OUT/inspect_${O}" || echo "inspection on ${O} incomplete"
-done
-
-step "6. midterm hand-written benchmark"
-if command -v nvcc >/dev/null; then
-    (
-        cd prototype
-        python planner_and_packer.py
-        python verify_prototype.py
-        CCBIN=()
-        for C in g++-14 g++-13 g++-12; do
-            if command -v "$C" >/dev/null; then CCBIN=(-ccbin "$C"); break; fi
-        done
-        echo "nvcc host compiler: ${CCBIN[*]:-default ($(g++ --version | head -1))}"
-        nvcc "${CCBIN[@]}" -O3 -arch=native benchmark_gpu.cu -o benchmark_gpu \
-            || nvcc "${CCBIN[@]}" -O3 -arch=compute_90 benchmark_gpu.cu -o benchmark_gpu \
-            || { echo "nvcc failed: if the errors are in /usr/include/c++/15, run 'sudo apt install g++-14' and rerun"; exit 1; }
-        ./benchmark_gpu
-    ) 2>&1 | tee "$OUT/prototype_benchmark.txt"  # 2>&1 keeps nvcc and run-time errors in the file
-else
-    echo "nvcc not found: skipped (only this step needs it)"
-fi
-
 step "done: results in $OUT"
