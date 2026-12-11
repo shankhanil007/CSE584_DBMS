@@ -5,7 +5,6 @@ from packedjit import bitpack, encoder
 
 
 def slow_pack(values, width):
-    """Reference packer using one big Python integer."""
     big = 0
     for i, v in enumerate(values):
         big |= int(v) << (i * width)

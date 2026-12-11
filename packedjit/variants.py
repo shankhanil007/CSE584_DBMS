@@ -1,19 +1,3 @@
-"""Q6-shaped query variants for the planner experiment (E1).
-
-Every variant is ``select sum(l_extendedprice * l_discount) from lineitem
-where <k range filters>``, with 1 to 5 filters and a target overall pass rate
-from 1% to 90%. Each filter keeps about ``rate ** (1/k)`` of the rows, so the
-filters together keep about ``rate``. Ranges are cut from the data's
-quantiles. A column is used only if it has enough distinct values to keep
-that fraction (at least ``2 / keep``), so a 1% single filter never lands on
-discount's 11 values. Ties still make the actual rate differ from the
-target, so experiments report the measured rate.
-
-The filter columns have different bit widths (shipdate 12, discount 4,
-quantity 6, tax 4, partkey 11 to 18), so filter order matters for cost, not
-just for selectivity.
-"""
-
 from __future__ import annotations
 
 import random
@@ -40,7 +24,6 @@ class Variant:
 
 
 def literal(cat: Catalog, name: str, value: int) -> str:
-    """A SQL literal for a stored integer value of a column."""
     col = cat.column(name)
     if col.kind == "date":
         return f"date '{days_to_date(value).isoformat()}'"
@@ -59,7 +42,6 @@ def _range(sorted_values: np.ndarray, keep: float, rng: random.Random) -> tuple[
 
 def q6_variants(cat: Catalog, filter_counts=FILTER_COUNTS, pass_rates=PASS_RATES,
                 seed: int = 0) -> list[Variant]:
-    """All combinations of filter count and pass rate, reproducible by seed."""
     candidates = [c for c in CANDIDATES if c in cat.columns]
     sorted_cols = {c: np.sort(cat.decode(c, "plain")) for c in candidates}
     out = []

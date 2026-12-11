@@ -1,9 +1,3 @@
-"""Random-query tester.
-
-Generates queries inside the supported subset and checks every backend
-configuration against DuckDB. Seeded, so a failure can be replayed.
-"""
-
 from __future__ import annotations
 
 import random
@@ -160,7 +154,6 @@ class Failure:
 
 
 def check_query(sql: str, cat: Catalog, con, backend: str = "twin") -> list[Failure]:
-    """Compare one query on every configuration with DuckDB."""
     try:
         expected = con.execute(sql).fetchall()
     except duckdb.Error:
@@ -186,7 +179,6 @@ def check_query(sql: str, cat: Catalog, con, backend: str = "twin") -> list[Fail
 
 
 def run(cat: Catalog, count: int, seed: int = 0, backend: str = "twin") -> tuple[int, list[Failure]]:
-    """Check ``count`` random queries. Returns ``(queries checked, failures)``."""
     gen = QueryGenerator(cat, seed)
     con = data.connect_source(cat)
     failures: list[Failure] = []

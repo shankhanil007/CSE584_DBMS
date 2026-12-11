@@ -1,21 +1,3 @@
-"""CPU twin: compile the generated kernel source as plain C++ and run it.
-
-A small shim defines the CUDA names the kernel uses (``__global__``,
-``blockIdx``, ``atomicAdd`` and so on). This tests the generated source
-itself on a machine without a GPU. It says nothing about GPU speed.
-
-Two drivers:
-
-- A kernel whose threads never wait for each other is called once for every
-  (block, thread) pair, one after another.
-- A kernel that uses warp shuffles or ``__syncthreads`` (the warp and block
-  reductions) runs one block at a time with one OS thread per CUDA thread.
-  ``__syncthreads`` waits for the whole block and ``__shfl_down_sync`` for
-  the warp, through real barriers, so the cooperative code runs as written.
-  This is stricter than CUDA in one way: every thread of a warp must call
-  each shuffle, which the generated kernels always do.
-"""
-
 from __future__ import annotations
 
 import atexit
@@ -104,7 +86,6 @@ _loaded: dict[str, tuple] = {}
 
 
 def twin_source(kernel: codegen.Kernel) -> str:
-    """The full C++ translation unit: shim, kernel, driver."""
     decl = ", ".join(f"{p.ctype} {p.name}" for p in kernel.params)
     call = ", ".join(p.name for p in kernel.params)
     header = f"void {kernel.name}("
@@ -156,10 +137,6 @@ def _dir() -> Path:
 
 
 def build(kernel: codegen.Kernel, compiler: str = "c++") -> tuple:
-    """Compile a kernel and return ``(function, compile_seconds)``.
-
-    Identical source is compiled once per process.
-    """
     key = kernel.signature
     if key in _loaded:
         return _loaded[key][0], 0.0
@@ -184,7 +161,6 @@ def build(kernel: codegen.Kernel, compiler: str = "c++") -> tuple:
 
 
 def compile_seconds(kernel: codegen.Kernel, compiler: str = "c++") -> float:
-    """Time one fresh compilation of a kernel (no in-process cache)."""
     tag = f"{kernel.signature}-{uuid.uuid4().hex[:8]}"
     src, lib = _dir() / f"{tag}.cpp", _dir() / f"{tag}.so"
     src.write_text(twin_source(kernel))
@@ -207,15 +183,6 @@ def check_launch(kernel: codegen.Kernel, block: int) -> None:
 
 def run(kernel: codegen.Kernel, bound: BoundQuery, cat: Catalog, layout: str | None = None,
         grid: int = 3, block: int | None = None, counters: np.ndarray | None = None) -> np.ndarray:
-    """Run a kernel on the CPU and return the raw ``(ngroups, nslots)`` result.
-
-    The default is 3 blocks, of 5 threads for a kernel whose threads work
-    alone (deliberately odd-sized, to exercise the grid-stride loop and the
-    merging of per-thread totals) and of 64 threads (two warps) for one with
-    a warp or block reduction. For a kernel
-    that counts unpacks, pass a uint64 array of ``len(kernel.columns)`` as
-    ``counters`` to receive the counts (it is zeroed first).
-    """
     if block is None:
         block = 64 if codegen.uses_sync(kernel.source) else 5
     check_launch(kernel, block)

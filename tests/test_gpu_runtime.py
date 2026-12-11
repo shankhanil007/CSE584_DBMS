@@ -1,10 +1,3 @@
-"""packedjit/gpu.py run against a CuPy stand-in (tests/fake_cupy.py).
-
-This checks the runtime's own logic on a machine without a GPU: argument
-order and scalar sizes, device buffers, unpack counters, repeated launches,
-timing calls and result decoding. It does not check CuPy, NVRTC or the GPU.
-"""
-
 import numpy as np
 import pytest
 

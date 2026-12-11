@@ -1,5 +1,3 @@
-"""Generated kernels, run on the CPU twin and checked against DuckDB."""
-
 import itertools
 
 import numpy as np

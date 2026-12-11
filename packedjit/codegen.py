@@ -1,70 +1,3 @@
-"""Kernel source generator.
-
-One fused CUDA kernel per query: unpack, filter and aggregate in one loop.
-The same source also compiles as plain C++ for the CPU twin (see twin.py).
-
-Levels, which differ only in how a column value is read:
-
-- "P"  plain: uncompressed int32/int64 arrays. The uncompressed baseline.
-- "A"  generic: base, width and word offset come from metadata arrays at run
-       time. Nothing about the encoding appears in the source.
-- "C"  specialized: width and base are written into the source as constants.
-
-Options:
-
-- encoded_predicates (level C only): compare the packed value directly with
-  a constant moved into the encoded domain, ``delta >= const - base``.
-- late_unpack: unpack the filter columns first and the other columns only
-  for rows that pass the filter.
-- const_args: pass the constants of the WHERE clause as kernel arguments, so
-  one compiled kernel serves the same query with different constants.
-
-Planner options (see planner.py for the five rules):
-
-- plan: "off" tests the whole WHERE clause at once, after unpacking every
-  filter column. Any other value ("sql", "selectivity", "rank", "warp") turns
-  range filters into stages: unpack one column, test it, drop the row, in
-  the order the planner chooses.
-- merge_ranges: test ``lo <= x <= hi`` as one unsigned comparison.
-- zone_skip: skip a whole chunk when its min/max cannot pass a stage.
-  ``zone_check="chunk"`` (default) loops over chunks, each block taking
-  whole chunks, and tests the zone map once per chunk, so a skipped chunk
-  costs nothing. ``"row"`` is the loop of both GPU runs: a grid-stride loop
-  over rows that tests the row's chunk on every row (two zone-map loads and
-  two comparisons per row), which on sorted data at SF 10 made 13 of 31
-  queries 5-27% slower than no zone test, and helped only 6.
-- split: "each" gives every stage its own test; "warp" lets the planner put
-  consecutive stages into one test where a separate test would not drop
-  enough warps (planner.py, "Splitting stages"). A shared test reads its
-  columns first and combines the conditions with ``|``, not ``||``, so the
-  compiler does not turn it back into one branch per column.
-- narrow: do the per-row index arithmetic in 32 bits, and (level C) read
-  packed values as 32-bit words with a funnel shift, keeping packed codes
-  and packed comparisons in 32 bits. Sums stay 64-bit. The GPU has no 64-bit
-  integer ALU, so every 64-bit add, shift or compare costs two or more
-  instructions. Used only when the catalog shows every row index and bit
-  offset fits (rows x width < 2^32); otherwise the kernel stays 64-bit.
-- count_unpacks: count, per column, the values each thread unpacks, and add
-  them to an extra ``cnt`` output. Instrumentation for the unpack counter.
-
-How per-thread totals reach the result (``reduce``), when a thread keeps
-private accumulators (few groups):
-
-- "thread": every thread adds its totals with atomics on the shared result.
-  Every thread that saw a passing row then updates the same few addresses,
-  which the GPU serializes; the first GPU run (SF 1) spent most of its time
-  there, so time followed the pass rate rather than the bits read.
-- "warp":   the 32 threads of a warp first combine their totals with warp
-  shuffles, then one thread per warp updates the result (32x fewer atomics).
-- "block":  warps then combine through shared memory, and one thread per
-  block updates the result (blockDim.x times fewer atomics). The default.
-
-"warp" and "block" need every thread of the block to reach the end of the
-kernel and a block size that is a multiple of 32.
-
-Level B (a switch over pre-built unpackers) is not implemented yet.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -176,47 +109,27 @@ class Kernel:
 
     @property
     def synchronizes(self) -> bool:
-        """True when threads of a block cooperate (warp shuffles, shared memory)."""
         return uses_sync(self.source)
 
     @property
     def counted(self) -> bool:
-        """True when the kernel writes per-column unpack counts to ``cnt``."""
         return any(p.bind[0] == "counters" for p in self.params)
 
     @property
     def signature(self) -> str:
-        """Identifies the compiled code; the key for a compiled-kernel cache.
-
-        Comment lines (the query text, the plan's estimates) are left out, so
-        two queries that differ only in constants passed as arguments share
-        one compiled kernel.
-        """
         code = "\n".join(line for line in self.source.splitlines() if not line.lstrip().startswith("//"))
         return hashlib.sha256(code.encode()).hexdigest()[:16]
 
 
 def uses_sync(source: str) -> bool:
-    """True when kernel source makes threads of a block wait for each other."""
     return "__shfl_down_sync" in source or "__syncthreads" in source
 
 
 def _lit32(value: int) -> str:
-    """An unsigned 32-bit literal when the value fits, else a 64-bit one.
-
-    Compared with a 32-bit packed code, a 64-bit literal promotes the code
-    to 64 bits, so a constant outside [0, 2^32) still compares correctly.
-    """
     return f"{value}u" if 0 <= value < 2**32 else _lit(value)
 
 
 def narrow_fits(cat: Catalog, columns, level: str) -> bool:
-    """Can a kernel over these columns use 32-bit indices and bit offsets?
-
-    Row indices up to n plus one grid stride (at most 2^23 threads, see
-    gpu.py) must stay below 2^31, and at level C every bit offset
-    ``row * width`` below 2^32.
-    """
     if cat.n + (1 << 23) >= 2**31:
         return False
     return level != "C" or all(cat.n * cat.column(c).width < 2**32 for c in columns)
@@ -229,7 +142,6 @@ def _lit(value: int) -> str:
 
 
 class _Emitter:
-    """Turns bound expressions into C++ and records what they need."""
 
     def __init__(self, cat: Catalog, opt: Options):
         self.cat = cat
@@ -240,7 +152,6 @@ class _Emitter:
         self.narrow = False
 
     def code_const(self, value: int) -> str:
-        """A constant compared with a packed code."""
         if self.opt.const_args:
             return self._const(value)
         return _lit32(value) if self.narrow else _lit(value)
@@ -281,7 +192,6 @@ class _Emitter:
 
 
 def _specialized_reader(name: str, width: int, narrow: bool = False) -> str:
-    """Level C: a reader with the column's width written in as a constant."""
     if narrow:
         return _narrow_reader(name, width)
     head = f"__device__ __forceinline__\nlong long get_{name}(const unsigned long long* data, long long i) {{\n"
@@ -301,12 +211,6 @@ def _specialized_reader(name: str, width: int, narrow: bool = False) -> str:
 
 
 def _narrow_reader(name: str, width: int) -> str:
-    """Level C, 32-bit: read the same little-endian bit stream as 32-bit words.
-
-    Bit ``b`` of the stream is bit ``b & 31`` of 32-bit word ``b >> 5`` (the
-    64-bit words are little-endian on the GPU and on the CPU twin). A value
-    of up to 32 bits spans at most two 32-bit words, joined by a funnel shift.
-    """
     head = (f"__device__ __forceinline__\nunsigned int get_{name}(const unsigned long long* data, "
             f"unsigned int i) {{\n")
     if width == 0:
@@ -329,12 +233,6 @@ def _indent(lines: list[str], levels: int) -> list[str]:
 
 def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
              layout: str | None = None) -> Kernel:
-    """Generate the kernel source for a bound query.
-
-    ``layout`` matters only to the planner (a chunked column's read cost is
-    its mean chunk width); the source of a level A kernel without a plan is
-    the same for both layouts.
-    """
     opt = options
     em = _Emitter(cat, opt)
     ngroups, nslots = bound.ngroups, bound.nslots
@@ -572,7 +470,6 @@ def generate(bound: BoundQuery, cat: Catalog, options: Options = Options(),
 
 
 def _combine(func: str, into: str, other: str) -> str:
-    """C++ that folds ``other`` into the accumulator ``into``."""
     if func in ("count", "sum"):
         return f"{into} += {other};"
     op = "<" if func == "min" else ">"
@@ -580,12 +477,6 @@ def _combine(func: str, into: str, other: str) -> str:
 
 
 def _reduction(bound: BoundQuery, reduce: str) -> list[str]:
-    """Lines that add every thread's private totals (``acc``) to ``out``.
-
-    Slot 0 is always count(*), so a group whose count is 0 has nothing to
-    add. Each thread, warp or block issues one atomic per slot of every
-    group it saw.
-    """
     ngroups, nslots, slots = bound.ngroups, bound.nslots, bound.slots
     total = ngroups * nslots
     if reduce == "block" and 32 * total * 8 > SHARED_LIMIT:
@@ -645,7 +536,6 @@ def _bound_text(value: int, em: _Emitter) -> str:
 
 
 def _stage_fail(stage: "planner.Stage", cat: Catalog, opt: Options, em: _Emitter) -> str:
-    """C++ condition that is true when a row fails a stage."""
     if opt.level == "C" and opt.encoded_predicates:
         em.raw_used.add(stage.col)
         x, shift = f"r_{stage.col}", cat.column(stage.col).base
@@ -672,7 +562,6 @@ def _stage_fail(stage: "planner.Stage", cat: Catalog, opt: Options, em: _Emitter
 
 
 def _zone_test(plan: "planner.Plan", em: _Emitter) -> str:
-    """C++ condition that is true when a chunk's min/max rules out every row."""
     parts = []
     for stage in plan.stages:
         if stage.col not in plan.zone_columns:
@@ -685,7 +574,6 @@ def _zone_test(plan: "planner.Plan", em: _Emitter) -> str:
 
 
 def layout_for(options: Options, layout: str | None = None) -> str:
-    """The data layout a kernel reads. Only level A has a choice."""
     if options.level == "P":
         chosen = "plain"
     elif options.level == "C":
@@ -701,11 +589,6 @@ def layout_for(options: Options, layout: str | None = None) -> str:
 
 def host_args(kernel: Kernel, cat: Catalog, out: np.ndarray, layout: str | None = None,
               counters: np.ndarray | None = None) -> list:
-    """The value for every kernel parameter, as NumPy arrays and scalars.
-
-    ``counters`` is the uint64 array (one entry per ``kernel.columns``) that
-    receives unpack counts; needed only when the kernel counts.
-    """
     layout = layout_for(kernel.options, layout)
     args = []
     for p in kernel.params:
@@ -738,7 +621,6 @@ def host_args(kernel: Kernel, cat: Catalog, out: np.ndarray, layout: str | None 
 
 
 def data_bytes(kernel: Kernel, cat: Catalog, layout: str | None = None) -> int:
-    """Bytes of column data (and metadata) the kernel needs on the device."""
     layout = layout_for(kernel.options, layout)
     total = sum(cat.nbytes(name, layout) for name in kernel.columns)
     total += sum(cat.zone(p.bind[1]).nbytes for p in kernel.params if p.bind[0] == "zone")

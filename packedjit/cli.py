@@ -1,5 +1,3 @@
-"""Command line: prepare / info / query / show-code / plan / variants / fuzz / bench / report."""
-
 from __future__ import annotations
 
 import argparse
@@ -114,7 +112,6 @@ def cmd_show_code(args) -> int:
 
 
 def cmd_plan(args) -> int:
-    """Show the plan for each order and exactly what its kernel would read."""
     cat = Catalog.load(args.data)
     sql = _sql(args)
     bound = sqlfront.bind(sql, cat)
@@ -216,7 +213,7 @@ def cmd_report(args) -> int:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="packedjit", description=__doc__)
+    parser = argparse.ArgumentParser(prog="packedjit", description="Command line: prepare / info / query / show-code / plan / variants / fuzz / bench / report.")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("prepare", help="generate TPC-H lineitem and encode it")

@@ -1,20 +1,3 @@
-"""TPC-H generation and column export through DuckDB.
-
-``prepare`` writes a directory holding the encoded columns (see catalog.py)
-and ``source.duckdb``, the same rows in DuckDB, used for reference answers.
-
-Row order. The encoded columns can be stored in one of three orders, so that
-experiments can see how clustering changes warp-level work and block skipping:
-
-- ``tpch``             the order dbgen writes (by order key; the default)
-- ``sorted:<column>``  sorted by one column (stable, so ties keep TPC-H order)
-- ``shuffled[:seed]``  a random permutation (seed 42 by default)
-
-Only the encoded columns are reordered. ``source.duckdb`` keeps the TPC-H
-order; reference answers do not depend on row order, since every supported
-query aggregates.
-"""
-
 from __future__ import annotations
 
 import re
@@ -33,7 +16,6 @@ _INTEGERS = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT"
 
 
 def generate_tpch(db_path, sf: float) -> duckdb.DuckDBPyConnection:
-    """Create a DuckDB file holding TPC-H at the given scale factor."""
     db_path = Path(db_path)
     if db_path.exists():
         db_path.unlink()
@@ -50,10 +32,6 @@ def _fetch_ints(con, table: str, expr: str) -> np.ndarray:
 
 
 def export_table(con, table: str) -> tuple[dict, dict[str, str]]:
-    """Read every supported column of a table as integers.
-
-    Returns ``(raw_columns, skipped)`` in the form catalog.build expects.
-    """
     raw: dict = {}
     skipped: dict[str, str] = {}
     for name, sqltype, *_ in con.execute(f"DESCRIBE {table}").fetchall():
@@ -92,7 +70,6 @@ def export_table(con, table: str) -> tuple[dict, dict[str, str]]:
 
 
 def parse_order(order: str) -> tuple[str, str | int | None]:
-    """Split an order name into its kind and argument, checking the syntax."""
     if order == "tpch":
         return "tpch", None
     kind, _, arg = order.partition(":")
@@ -107,8 +84,6 @@ def parse_order(order: str) -> tuple[str, str | int | None]:
 
 
 def reorder(raw: dict, order: str) -> tuple[dict, str]:
-    """Apply a row order to exported columns. Returns the columns and the
-    canonical order name stored in the catalog."""
     kind, arg = parse_order(order)
     if kind == "tpch":
         return raw, "tpch"
@@ -127,7 +102,6 @@ def reorder(raw: dict, order: str) -> tuple[dict, str]:
 def prepare(out_dir, sf: float, table: str = "lineitem",
             chunk_shift: int = catalog_mod.DEFAULT_CHUNK_SHIFT,
             order: str = "tpch") -> catalog_mod.Catalog:
-    """Generate TPC-H, then export and encode one table into ``out_dir``."""
     parse_order(order)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -141,5 +115,4 @@ def prepare(out_dir, sf: float, table: str = "lineitem",
 
 
 def connect_source(cat: catalog_mod.Catalog) -> duckdb.DuckDBPyConnection:
-    """Open the DuckDB copy of the data, read-only."""
     return duckdb.connect(str(cat.path / SOURCE_DB), read_only=True)

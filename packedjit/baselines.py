@@ -1,40 +1,3 @@
-"""Existing systems on the same queries, for experiment E2.
-
-- ``duckdb``    DuckDB on the CPU, on a copy of its own ``lineitem`` table in
-                the catalog's row order (TPC-H, sorted or shuffled), all CPU
-                threads. The SQL text is exactly what our kernels answer.
-                Timed twice: ``duckdb-file``, a checkpointed database file
-                (compressed), and ``duckdb``, an in-memory copy (uncompressed).
-- ``sirius``    Sirius (CIDR 2026), the GPU baseline in the deck: a DuckDB
-                extension (``INSTALL sirius; LOAD sirius``, DuckDB >= 2.0.1,
-                Linux only) that runs DuckDB queries on the GPU through
-                libcudf. The table is pinned on the GPU (``pin_table``), with
-                and without Sirius's own compression, and CPU fallback is
-                switched off (``enable_duckdb_fallback = false``) so a query
-                Sirius cannot run on the GPU fails instead of being timed on
-                the CPU. ``sirius-cpu`` is the same process with
-                ``gpu_execution = false``; Sirius disables some of DuckDB's
-                optimizers when it loads, so ``duckdb-file`` is the plain
-                DuckDB number, not this one.
-- ``cudf``      RAPIDS cuDF on the GPU, on the plain integer columns our
-                level P kernel reads, as DataFrame operations.
-- ``endtoend``  our own engine timed like the systems above: SQL text in,
-                rows out (bind, plan, generate, kernel-cache hit, launch,
-                result copy and decoding), columns already on the GPU. The
-                kernel-only times of the other suites leave all of that out.
-
-Timing: 5 warm-up runs, then ``repeats`` timed runs (wall clock around the
-query and the fetch of its small result), as in the proposal.
-Sirius facts are from its README and docs (github.com/sirius-db/sirius,
-read 2026-11-29 and 30) and duckdb.org/docs/2.0/core_extensions/sirius. No query
-has run on Sirius yet: its GPU backend did not install in the first attempt, and
-the second run (both 2026-11-30) skipped it.
-
-``python -m packedjit.baselines [workdir]`` installs and loads Sirius, prints its
-status and saves everything printed to ``<workdir>/sirius_load.txt`` (default
-workdir: ``results/sirius-check-<time>``), also if it crashes or is interrupted.
-"""
-
 from __future__ import annotations
 
 import operator
@@ -100,12 +63,6 @@ def _one_line(err) -> str:
 
 
 def ordered_copy_sql(cat: Catalog) -> str:
-    """SELECT that copies DuckDB's lineitem in the catalog's row order.
-
-    DuckDB's own copy is in TPC-H order (data.py). Sorted catalogs are sorted
-    by the same column (ties in TPC-H order); shuffled ones use a hash of the
-    row key, a different permutation from the catalog's but equally random.
-    """
     order = cat.order
     if order == "tpch":
         return "select * from src.lineitem"
@@ -120,7 +77,6 @@ def ordered_copy_sql(cat: Catalog) -> str:
 
 
 def query_columns(cat: Catalog, queries) -> list[str]:
-    """Every lineitem column the queries read, in table order."""
     used = set()
     for _, sql in queries:
         try:
@@ -131,7 +87,6 @@ def query_columns(cat: Catalog, queries) -> list[str]:
 
 
 def _copy_lineitem(con, cat: Catalog, columns=None) -> None:
-    """Copy lineitem in the catalog's row order (only ``columns``, if given)."""
     con.execute(f"attach '{cat.path / data.SOURCE_DB}' as src (read_only)")
     select = ordered_copy_sql(cat)
     if columns:
@@ -145,7 +100,6 @@ def _check(cat, sql, rows, reference) -> bool:
 
 
 def storage_summary(con) -> str:
-    """How DuckDB stores lineitem, e.g. "BitPacking 98%" (share of column segments)."""
     rows = con.execute("select compression, count(*) c from pragma_storage_info('lineitem') "
                        "where segment_type <> 'VALIDITY' group by 1 order by c desc, 1").fetchall()
     total = sum(c for _, c in rows) or 1
@@ -155,17 +109,6 @@ def storage_summary(con) -> str:
 def run_duckdb(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
                threads: int | None = None, workdir: str | Path | None = None,
                storages=("file", "memory")) -> list[dict]:
-    """Time each query in DuckDB, on a copy in the catalog's row order.
-
-    ``file`` (system ``duckdb-file``) is a checkpointed database file, which
-    DuckDB compresses (bit-packing for these columns); the 5 warm-ups bring
-    it into memory. It is the baseline to lead with. ``memory`` (system
-    ``duckdb``) is an in-memory table, which DuckDB leaves uncompressed
-    unless it is checkpointed; it is what the runs before 2026-11-30 timed,
-    and was about 1.9x slower on the GPU laptop. ``detail`` records the
-    storage DuckDB actually used. ``workdir`` is where the file is written
-    (default: a temp dir); it is deleted afterwards.
-    """
     own = workdir is None
     workdir = Path(tempfile.mkdtemp(prefix="packedjit-duckdb-") if own else workdir)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -206,7 +149,6 @@ def run_duckdb(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
 
 
 def gpu_memory_used_mib() -> int | None:
-    """Device memory in use (nvidia-smi), or None without one."""
     if shutil.which("nvidia-smi") is None:
         return None
     try:
@@ -218,7 +160,6 @@ def gpu_memory_used_mib() -> int | None:
 
 
 def sirius_config(path: Path) -> Path:
-    """A sirius.yaml that caps the GPU and pinned host memory Sirius takes."""
     path.write_text("sirius:\n  memory:\n"
                     f"    gpu:\n      usage_limit_fraction: {SIRIUS_GPU_FRACTION}\n"
                     f"    host:\n      capacity_bytes: {SIRIUS_HOST_BYTES}\n")
@@ -230,12 +171,6 @@ class SiriusUnavailable(RuntimeError):
 
 
 def load_sirius(con) -> dict:
-    """Install and load Sirius; return ``sirius_status()``.
-
-    Raises SiriusUnavailable unless the GPU backend is loaded: ``LOAD sirius``
-    itself also succeeds when the backend cannot be installed or loaded, and
-    every query then runs on DuckDB's CPU engine (DuckDB's Sirius page).
-    """
     for stmt in SIRIUS_SETUP:
         try:
             con.execute(stmt)
@@ -254,7 +189,6 @@ def load_sirius(con) -> dict:
 
 
 def check_sirius(workdir: str | Path) -> int:
-    """Install and load Sirius under our memory caps and print the outcome; 0 if it can use the GPU."""
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("SIRIUS_CONFIG_FILE", str(sirius_config(workdir / "sirius.yaml")))
@@ -275,14 +209,12 @@ def check_sirius(workdir: str | Path) -> int:
 
 
 def _installed_extensions() -> list[str]:
-    """DuckDB extension files on disk, with sizes: did the backend download?"""
     root = Path.home() / ".duckdb" / "extensions"
     files = sorted(f for f in root.glob("**/*.duckdb_extension*") if f.is_file() and f.suffix != ".info")
     return [f"  {f.relative_to(root)} {f.stat().st_size} bytes" for f in files] or ["  none"]
 
 
 def _machine_facts() -> list[str]:
-    """What Sirius needs from the machine: driver libraries, memory, kernel, disk."""
     lines = [f"python {sys.version.split()[0]}, DuckDB {duckdb.__version__}, {platform.platform()}, "
              f"libc {' '.join(platform.libc_ver())}"]
     for cmd, keep in ((["nvidia-smi", "--query-gpu=name,driver_version,memory.total,memory.used", "--format=csv"],
@@ -302,14 +234,6 @@ def _machine_facts() -> list[str]:
 
 
 def check_sirius_logged(workdir: str | Path, log: str | Path | None = None, cmd: list[str] | None = None) -> int:
-    """Run check_sirius in a child process and save everything it prints.
-
-    Sirius reports from C++ on stderr and can crash the process, so the child's
-    raw output is copied to the screen and to ``log`` line by line, between
-    facts about the machine and the outcome. Ctrl-C is recorded too. The home
-    directory is written as ``~``. Returns the child's exit code, 1 if it
-    crashed, 130 if interrupted.
-    """
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     log = Path(log) if log else workdir / "sirius_load.txt"
@@ -362,17 +286,6 @@ def _signal_name(number: int) -> str:
 def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
                workdir: str | Path | None = None, compressions=(True, False),
                cpu_too: bool = True) -> list[dict]:
-    """Time each query in Sirius with lineitem pinned on the GPU.
-
-    ``compressions``: pin with Sirius's own compression on, off, or both
-    (system names ``sirius`` and ``sirius-raw``). The pinned table must live
-    in a database file and be checkpointed first (Sirius README), so it is
-    written to ``workdir`` and deleted afterwards. Only the columns the
-    queries read are copied and pinned (8 for Q1, Q6 and the variants, out
-    of 16): the whole table would not fit on a 12 GB GPU uncompressed, and
-    it keeps the GPU-memory comparison with our kernels like for like.
-    Raises SiriusUnavailable unless the extension and its GPU backend load.
-    """
     own = workdir is None
     workdir = Path(tempfile.mkdtemp(prefix="packedjit-sirius-") if own else workdir)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -444,12 +357,6 @@ def run_sirius(cat: Catalog, queries: list[tuple[str, str]], repeats: int = 25,
 
 def run_endtoend(cat: Catalog, queries: list[tuple[str, str]], options, backend: str = "cuda",
                  repeats: int = 25) -> list[dict]:
-    """SQL text in, rows out, through our engine, with the kernel already compiled.
-
-    The first (warm-up) run compiles the kernel and copies the columns to the
-    device; timed runs then pay binding, planning, code generation, a cache
-    lookup, the launch, the result copy and decoding.
-    """
     from . import codegen, engine
 
     con = data.connect_source(cat)
@@ -470,7 +377,6 @@ def run_endtoend(cat: Catalog, queries: list[tuple[str, str]], options, backend:
 
 
 def evaluate(expr, cols: dict):
-    """Evaluate a bound expression over Series (cuDF or pandas) or arrays."""
     if isinstance(expr, Col):
         return cols[expr.name]
     if isinstance(expr, Const):
@@ -492,7 +398,6 @@ def evaluate(expr, cols: dict):
 
 
 def _wide(x):
-    """int64 view of an integer Series or array; Python ints are left alone."""
     dtype = getattr(x, "dtype", None)
     if dtype is not None and dtype.kind in "iu" and dtype.itemsize < 8:
         return x.astype("int64")
@@ -500,17 +405,12 @@ def _wide(x):
 
 
 def _host(x):
-    """A scalar or a small result back on the host (waits for the GPU)."""
     if hasattr(x, "to_pandas"):
         return x.to_pandas()
     return x
 
 
 def frame_query(lib, bound: BoundQuery, cols: dict) -> np.ndarray:
-    """Answer a bound query with DataFrame operations; return raw accumulators.
-
-    ``lib`` is the cudf (or pandas) module and ``cols`` holds its Series.
-    """
     n = len(next(iter(cols.values())))
     keep = evaluate(bound.where, cols) if bound.where is not None else None
     if isinstance(keep, bool):
@@ -550,13 +450,11 @@ def frame_query(lib, bound: BoundQuery, cols: dict) -> np.ndarray:
 
 
 def load_frame_columns(lib, cat: Catalog, names) -> dict:
-    """Plain integer columns (the bytes level P reads) as Series of ``lib``."""
     return {name: lib.Series(cat.plain(name)) for name in names}
 
 
 def run_frames(cat: Catalog, queries: list[tuple[str, str]], lib, system: str = "cudf",
                repeats: int = 25) -> list[dict]:
-    """Time each query with DataFrame operations of ``lib`` (cudf, or pandas in tests)."""
     con = data.connect_source(cat)
     try:
         records = []
@@ -576,7 +474,6 @@ def run_frames(cat: Catalog, queries: list[tuple[str, str]], lib, system: str = 
 
 
 def import_cudf():
-    """The cudf module, or None when it is not installed (or has no GPU)."""
     try:
         import cudf  # noqa: F401
         return cudf

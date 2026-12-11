@@ -1,24 +1,3 @@
-"""Read a results folder written by scripts/run_gpu.sh and print the analysis.
-
-    packedjit report results/gpu-sf10-20261129-175603
-
-Every number printed is derived from the CSV files in the folder (medians of
-the timed runs, as the proposal asks). Sections:
-
-1. correctness: every record that ran matched DuckDB
-2. clocks: what gpu_state.csv / gpu_trace.csv say about the GPU's clock
-3. reduction: per-thread and per-warp atomics against the block reduction
-4. E1 ablation: each planner configuration against the naive packed kernel
-5. planner regret: the planner's choice against the best configuration tried
-6. what time follows: R^2 of time against bits per warp, bits per thread, pass rate
-7. levels and 32-bit arithmetic (specialization study), Q1 group totals
-8. E3 kernel cache, and the compile-time break-even of level C against A
-9. E2: our kernels and our engine end to end against DuckDB, Sirius and cuDF
-10. planning overhead: CPU time the planner adds against kernel time it saves
-
-Folders from older runs lack some files or columns; those sections say so.
-"""
-
 from __future__ import annotations
 
 import csv
@@ -227,7 +206,6 @@ def cache(folder: Path) -> str:
 
 
 def _system_files(folder: Path, order: str) -> dict:
-    """System name -> {query: record} for one row order (old runs: one file, TPC-H order)."""
     out: dict[str, dict] = {}
     for name in ("duckdb", "cudf", "sirius", "endtoend"):
         recs = load(folder, f"{name}_{order}.csv") or (load(folder, f"{name}.csv") if order == "tpch" else [])
@@ -308,13 +286,11 @@ def baselines_section(folder: Path) -> str:
 
 
 def _filters(query: str) -> str:
-    """Group label: q1, q6, or the number of filters of a Q6 variant."""
     parts = query.split("_")
     return f"{parts[1][:-1]} filters" if len(parts) == 3 and parts[1].endswith("f") else query
 
 
 def overhead(folder: Path) -> str:
-    """What planning costs on the CPU against what it saves on the GPU."""
     rows = []
     for o in ORDERS:
         d = by_key(load(folder, f"planner_{o}.csv"))

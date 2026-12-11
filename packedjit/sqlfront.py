@@ -1,16 +1,3 @@
-"""SQL front end: parse with sqlglot, bind against a catalog, fold constants.
-
-The result is a ``BoundQuery`` in which everything is an integer:
-
-- dates are days since 1970-01-01,
-- decimals are scaled integers and every expression carries its scale,
-- strings compared with a dictionary column are replaced by their code.
-
-Supported subset: one table; WHERE with comparisons, BETWEEN and IN joined by
-AND, OR and NOT; SUM, COUNT, MIN, MAX and AVG over arithmetic; GROUP BY on
-small-domain columns; ORDER BY on output columns.
-"""
-
 from __future__ import annotations
 
 import bisect
@@ -29,15 +16,11 @@ MAX_GROUPS = 1 << 20
 
 
 class UnsupportedSQL(ValueError):
-    """The query is outside the supported subset."""
+    pass
 
 
 class OverflowRisk(UnsupportedSQL):
-    """An expression or a SUM could exceed 64-bit integers on this data.
-
-    Every backend computes in 64-bit integers (DuckDB uses 128 bits), so such
-    a query would silently wrap around. The bound comes from catalog min/max.
-    """
+    pass
 
 
 INT64_MAX = 2**63 - 1
@@ -87,7 +70,6 @@ class BoolConst:
 
 
 def columns_of(expr) -> list[str]:
-    """Column names used by an expression, in first-use order."""
     seen: list[str] = []
 
     def walk(e):
@@ -109,7 +91,6 @@ def columns_of(expr) -> list[str]:
 
 @dataclass(frozen=True)
 class Slot:
-    """One accumulator kept per group. Slot 0 is always the row count."""
 
     func: str
     expr: object = None
@@ -117,7 +98,6 @@ class Slot:
 
 @dataclass(frozen=True)
 class GroupKey:
-    """A GROUP BY column. Its part of the group id is ``value - lo``."""
 
     col: str
     lo: int
@@ -161,7 +141,6 @@ class BoundQuery:
 
     @property
     def columns(self) -> list[str]:
-        """Every column the query reads, filter columns first."""
         cols = self.filter_columns
         for g in self.groups:
             if g.col not in cols:
@@ -238,7 +217,6 @@ _ARITH_NODES = {exp.Add: "+", exp.Sub: "-", exp.Mul: "*"}
 
 
 def _rescale(e, digits: int):
-    """The same value with ``digits`` more decimal digits of scale."""
     if digits == 0:
         return e
     if isinstance(e, Const):
@@ -247,7 +225,6 @@ def _rescale(e, digits: int):
 
 
 def _align(left, right):
-    """Bring two expressions to a common scale."""
     if left.scale == right.scale:
         return left, right
     if left.scale > right.scale:
@@ -265,7 +242,6 @@ class _Binder:
 
 
     def scalar(self, node):
-        """Bind a value expression. May return a _Date, _Interval or _Str."""
         if isinstance(node, exp.Paren):
             return self.scalar(node.this)
         if isinstance(node, exp.Column):
@@ -310,7 +286,6 @@ class _Binder:
         raise UnsupportedSQL(f"expression: {node.sql()}")
 
     def value(self, node):
-        """Bind a value expression that must end up as an integer expression."""
         return self.lower(self.scalar(node), node)
 
     @staticmethod
@@ -408,10 +383,6 @@ class _Binder:
 
     @staticmethod
     def compare_code(op, col: Col, dictionary: list[str], text: str):
-        """Rewrite ``column <op> 'text'`` as a comparison of dictionary codes.
-
-        The dictionary is sorted, so codes compare the way the strings do.
-        """
         lo = bisect.bisect_left(dictionary, text)
         hi = bisect.bisect_right(dictionary, text)
         if op == "==":
@@ -534,7 +505,6 @@ class _Binder:
 
 
 def value_range(e, cat: Catalog) -> tuple[int, int]:
-    """Smallest and largest value an expression can take, from column min/max."""
     if isinstance(e, Col):
         col = cat.column(e.name)
         return col.min, col.max
@@ -567,7 +537,6 @@ def _arith_nodes(e):
 
 
 def check_overflow(bound: BoundQuery, cat: Catalog) -> None:
-    """Refuse a query whose arithmetic or sums could leave 64-bit range."""
     exprs = [bound.where] + [s.expr for s in bound.slots]
     for e in exprs:
         for node in _arith_nodes(e):
@@ -582,7 +551,6 @@ def check_overflow(bound: BoundQuery, cat: Catalog) -> None:
 
 
 def bind(sql: str, cat: Catalog) -> BoundQuery:
-    """Parse and bind a query against a catalog."""
     bound = _Binder(cat).query(sql)
     check_overflow(bound, cat)
     return bound

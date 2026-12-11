@@ -1,18 +1,3 @@
-"""Per-column encoding metadata, saved as ``catalog.json`` plus ``.npy`` files.
-
-Every column is stored three ways so that all experiments read the same rows:
-
-- ``<col>.plain.npy``         uncompressed int32 or int64 values
-- ``<col>.uniform.npy``       packed words, one base and width for the column
-- ``<col>.chunked.npy``       packed words, base and width per chunk
-- ``<col>.chunked.meta.npy``  the per-chunk ``[word offset, base, width]``
-- ``<col>.zone.npy``          the per-chunk ``[min, max]`` (a zone map), used by
-                              the planner to estimate costs and to skip blocks
-
-Catalogs written before zone maps existed still load: the zone map is then
-computed from the plain values on first use.
-"""
-
 from __future__ import annotations
 
 import json
@@ -46,7 +31,6 @@ class Column:
 
     @property
     def cardinality_bound(self) -> int:
-        """Number of distinct values the column could hold (max - min + 1)."""
         return self.max - self.min + 1
 
 
@@ -106,7 +90,6 @@ class Catalog:
         return self._load(f"{col}.chunked.npy"), self._load(f"{col}.chunked.meta.npy")
 
     def uniform_meta(self, name: str) -> np.ndarray:
-        """Chunk metadata describing the uniform buffer (see encoder)."""
         key = ("uniform_meta", name)
         if key not in self._cache:
             col = self.column(name)
@@ -114,7 +97,6 @@ class Catalog:
         return self._cache[key]
 
     def zone(self, name: str) -> np.ndarray:
-        """Per-chunk ``[min, max]`` of a column, int64 of shape ``(nchunks, 2)``."""
         key = ("zone", name)
         if key not in self._cache:
             col = self.column(name).name
@@ -126,7 +108,6 @@ class Catalog:
         return self._cache[key]
 
     def zone_bounds(self, name: str) -> tuple[np.ndarray, np.ndarray]:
-        """Per-chunk minimum and maximum as two arrays, of length 1 if every chunk has the same."""
         key = ("zone_bounds", name)
         if key not in self._cache:
             zone = self.zone(name)
@@ -141,7 +122,6 @@ class Catalog:
         return max((self.n + rows - 1) // rows, 1)
 
     def decode(self, name: str, layout: str = "uniform") -> np.ndarray:
-        """Logical int64 values of a column, read through the given layout."""
         col = self.column(name)
         if layout == "plain":
             return self.plain(name).astype(np.int64)
@@ -153,7 +133,6 @@ class Catalog:
         raise ValueError(f"unknown layout {layout!r}")
 
     def nbytes(self, name: str, layout: str) -> int:
-        """Bytes a kernel needs on the device for this column and layout."""
         if layout == "plain":
             return self.plain(name).nbytes
         if layout == "uniform":
@@ -165,7 +144,6 @@ class Catalog:
 
 
 def zone_map(values: np.ndarray, chunk_shift: int) -> np.ndarray:
-    """Minimum and maximum of every chunk of ``2**chunk_shift`` rows."""
     rows = 1 << chunk_shift
     n = values.size
     nchunks = max((n + rows - 1) // rows, 1)
@@ -181,11 +159,6 @@ def zone_map(values: np.ndarray, chunk_shift: int) -> np.ndarray:
 
 def build(path, table: str, raw_columns: dict, chunk_shift: int = DEFAULT_CHUNK_SHIFT,
           skipped: dict[str, str] | None = None, order: str = "tpch") -> Catalog:
-    """Encode columns and write a catalog directory.
-
-    ``raw_columns`` maps a column name to ``(kind, scale, int64 values,
-    dictionary or None)``.
-    """
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
     columns: dict[str, Column] = {}

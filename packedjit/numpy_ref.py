@@ -1,9 +1,3 @@
-"""Reference executor in NumPy.
-
-Shares nothing with the code generator: it unpacks whole columns with
-bitpack.py and evaluates the bound query with array operations.
-"""
-
 from __future__ import annotations
 
 import numpy as np
@@ -18,7 +12,6 @@ _CMP = {"<": np.less, "<=": np.less_equal, ">": np.greater, ">=": np.greater_equ
 
 
 def evaluate(expr, columns: dict[str, np.ndarray], n: int) -> np.ndarray:
-    """Evaluate an expression over whole columns."""
     if isinstance(expr, Col):
         return columns[expr.name]
     if isinstance(expr, Const):
@@ -41,7 +34,6 @@ def evaluate(expr, columns: dict[str, np.ndarray], n: int) -> np.ndarray:
 
 
 def execute(bound: BoundQuery, cat: Catalog, layout: str = "uniform") -> np.ndarray:
-    """Run a bound query and return the raw ``(ngroups, nslots)`` accumulators."""
     n = cat.n
     columns = {name: cat.decode(name, layout) for name in bound.columns}
     keep = evaluate(bound.where, columns, n) if bound.where is not None else np.ones(n, dtype=bool)

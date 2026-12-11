@@ -1,23 +1,3 @@
-"""Compile generated kernels to PTX with clang and count what is in them.
-
-A check that needs no GPU: clang's NVPTX back end (LLVM, the same compiler
-family NVRTC is built on) turns the kernel source into PTX, NVIDIA's virtual
-instruction set. The counts are static (instructions in the code, not
-instructions executed) and come before ptxas, NVIDIA's final optimizer, so
-they show tendencies, not GPU times. They do show reliably:
-
-- whether an array lives in local memory (``.local`` and ``ld.local`` /
-  ``st.local``), which is slow per-thread memory in DRAM, cached in L1/L2;
-- how many 64-bit integer instructions a kernel needs (the GPU has no
-  native 64-bit integer ALU; each one becomes two or more 32-bit
-  instructions in the final machine code).
-
-Needs a clang with the NVPTX target (Apple's clang has none; Homebrew's
-``llvm`` has it). Set ``PACKEDJIT_PTX_CLANG`` to choose one.
-
-    python tools/ptx_stats.py --data data/sf1 --tpch q1 --level C
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -38,7 +18,6 @@ ARCH = "sm_89"
 
 @functools.lru_cache(maxsize=1)
 def find_clang() -> str | None:
-    """A clang++ that can emit PTX, or None."""
     choices = [os.environ["PACKEDJIT_PTX_CLANG"]] if os.environ.get("PACKEDJIT_PTX_CLANG") else CANDIDATES
     for c in choices:
         path = shutil.which(c) or (c if Path(c).exists() else None)
@@ -51,7 +30,6 @@ def find_clang() -> str | None:
 
 
 def to_ptx(source: str, clang: str | None = None) -> str:
-    """PTX for a generated kernel source (raises RuntimeError if clang fails)."""
     clang = clang or find_clang()
     if clang is None:
         raise RuntimeError("no clang with the NVPTX target; install Homebrew llvm or set PACKEDJIT_PTX_CLANG")
@@ -80,12 +58,6 @@ def _wide(ops: list[str]) -> list[str]:
 
 
 def row_loop(lines: list[str]) -> list[str]:
-    """The lines of the grid-stride loop: the per-row work.
-
-    A loop in PTX runs from a label to the last branch back to it. Of all
-    such regions, the row loop is the one with the most global loads (the
-    reductions after it load from shared memory or shuffle registers).
-    """
     best, best_loads = [], -1
     for i, line in enumerate(lines):
         m = re.match(r"^(\$L__BB\d+_\d+):", line)
@@ -102,11 +74,6 @@ def row_loop(lines: list[str]) -> list[str]:
 
 
 def stats(ptx: str) -> dict:
-    """Static counts for the kernel ``packed_query`` in a PTX listing.
-
-    ``loop_*`` count only the per-row loop, which runs once per row; the
-    rest (setup and the final reduction) runs once per thread.
-    """
     body = ptx.split(".entry packed_query", 1)[-1]
     lines = body.splitlines()
     local_bytes = sum(int(m) for m in re.findall(r"\.local \.align \d+ \.b8\s+\S+\[(\d+)\]", body))
@@ -132,7 +99,7 @@ def main(argv=None) -> int:
     from packedjit import cli, codegen, sqlfront
     from packedjit.catalog import Catalog
 
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(description="Compile generated kernels to PTX with clang (NVPTX target) and count instructions, 64-bit operations and local memory. Set PACKEDJIT_PTX_CLANG to choose the clang.")
     cli._add_query_args(p)
     p.add_argument("--ptx", help="also write the PTX to this file")
     args = p.parse_args(argv)

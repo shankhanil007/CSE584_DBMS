@@ -1,5 +1,3 @@
-"""Random-query tester, benchmark harness and command line."""
-
 import csv
 
 from packedjit import bench, cli, codegen, fuzz, result, sqlfront, variants
@@ -249,7 +247,6 @@ def test_sirius_download_setup():
 
 
 def _logged(tmp_path, code):
-    """Run check_sirius_logged on a stand-in child; (exit code, saved log)."""
     import sys
 
     from packedjit import baselines

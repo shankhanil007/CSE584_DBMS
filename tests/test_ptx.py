@@ -1,9 +1,3 @@
-"""Static checks on the PTX that clang's NVPTX back end makes from generated kernels.
-
-Skipped without a clang that has the NVPTX target (Apple's clang has none;
-Homebrew's llvm does). See tools/ptx_stats.py for what these counts mean.
-"""
-
 import sys
 from pathlib import Path
 

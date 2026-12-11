@@ -1,16 +1,3 @@
-"""CuPy runtime: compile with NVRTC, cache, transfer columns, launch, time.
-
-Written on a machine without an NVIDIA GPU and tested there against a
-stand-in for CuPy (tests/fake_cupy.py) that runs kernels through the CPU
-twin. First run on a real GPU on 2026-11-29 (RTX 5070 Ti Laptop, CuPy 14.2,
-TPC-H SF 1): Q6, Q1, 50 random queries and every benchmark run matched
-DuckDB. The kernel source it compiles is the same text the CPU twin tests,
-and the test suite also type-checks that text as CUDA device code with clang.
-
-Timing uses CUDA events around the launch, so it covers the kernel only:
-columns are already on the device and the result is not yet copied back.
-"""
-
 from __future__ import annotations
 
 import time
@@ -43,18 +30,12 @@ class GpuRuntime:
         return module.get_function(name)
 
     def compile(self, kernel: codegen.Kernel):
-        """Compiled function for a kernel, reused when the source is the same."""
         key = kernel.signature
         if key not in self._functions:
             self._functions[key] = self._compile(kernel.source, kernel.name)
         return self._functions[key]
 
     def compile_seconds(self, kernel: codegen.Kernel) -> float:
-        """Time one real NVRTC compilation of this kernel.
-
-        CuPy keeps compiled kernels in memory and on disk, keyed by source
-        text. A unique trailing comment forces a fresh compile every call.
-        """
         source = kernel.source + f"// nonce {uuid.uuid4().hex}\n"
         start = time.perf_counter()
         self._compile(source, kernel.name)
@@ -83,7 +64,6 @@ class GpuRuntime:
         return tuple(args)
 
     def free(self) -> None:
-        """Drop cached device arrays and return their memory to the device."""
         self._device.clear()
         self.cp.get_default_memory_pool().free_all_blocks()
 
@@ -95,12 +75,6 @@ class GpuRuntime:
             layout: str | None = None, repeats: int = 1, block: int = DEFAULT_BLOCK,
             grid: int | None = None, counters: np.ndarray | None = None
             ) -> tuple[np.ndarray, list[float]]:
-        """Run a kernel. Returns the raw result and the time of each repeat.
-
-        Times cover the kernel only (CUDA events around the launch). For a
-        kernel that counts unpacks, ``counters`` (uint64, one entry per
-        ``kernel.columns``) receives the counts of the last repeat.
-        """
         if block % 32:
             raise ValueError("block size must be a multiple of 32, so warps cover aligned rows")
         fn = self.compile(kernel)

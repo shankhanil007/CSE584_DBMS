@@ -1,14 +1,3 @@
-"""Bit-packing of non-negative integers into 64-bit words (NumPy).
-
-Format (the generated kernels read exactly this):
-
-- Value ``i`` at width ``w`` occupies bits ``[i*w, i*w + w)`` of the buffer,
-  least-significant bit first, so it may straddle two neighbouring words.
-- The buffer ends with one extra zero word, so reading ``words[k]`` and
-  ``words[k + 1]`` is always in bounds for any value.
-- Width 0 means every value is 0 and no data bits are stored.
-"""
-
 from __future__ import annotations
 
 import numpy as np
@@ -17,14 +6,12 @@ MAX_WIDTH = 32
 
 
 def width_for(max_value: int) -> int:
-    """Smallest width that can hold every value in ``[0, max_value]``."""
     if max_value < 0:
         raise ValueError("values must be non-negative")
     return int(max_value).bit_length()
 
 
 def packed_words(n: int, width: int) -> int:
-    """Length in words of the buffer for ``n`` values, padding included."""
     return max((n * width + 63) // 64, 1) + 1
 
 
@@ -34,7 +21,6 @@ def _check_width(width: int) -> None:
 
 
 def pack(values, width: int) -> np.ndarray:
-    """Pack non-negative integers below ``2**width`` into uint64 words."""
     _check_width(width)
     vals = np.ascontiguousarray(values, dtype=np.uint64)
     n = vals.size
@@ -62,10 +48,6 @@ def pack(values, width: int) -> np.ndarray:
 
 
 def unpack_at(words: np.ndarray, width: int, index) -> np.ndarray:
-    """Read the values at the given row positions.
-
-    Uses the same branch-free two-word read as the generated kernels.
-    """
     _check_width(width)
     idx = np.asarray(index, dtype=np.uint64)
     if width == 0:
@@ -79,5 +61,4 @@ def unpack_at(words: np.ndarray, width: int, index) -> np.ndarray:
 
 
 def unpack(words: np.ndarray, width: int, n: int) -> np.ndarray:
-    """Unpack the first ``n`` values."""
     return unpack_at(words, width, np.arange(n, dtype=np.uint64))

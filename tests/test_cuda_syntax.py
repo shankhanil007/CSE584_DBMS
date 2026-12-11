@@ -1,11 +1,3 @@
-"""Type-check CUDA code with clang's CUDA front end, without a GPU or the SDK.
-
-tools/cuda_stub/cuda_runtime.h declares the few CUDA names the code uses.
-This catches syntax and type errors in generated kernels (as NVRTC would see
-them) and in prototype/benchmark_gpu.cu. It does not run anything, and the
-stub's declarations stand in for the real CUDA headers.
-"""
-
 import functools
 import shutil
 import subprocess

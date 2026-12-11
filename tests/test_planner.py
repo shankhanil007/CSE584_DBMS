@@ -1,5 +1,3 @@
-"""The encoding-aware planner: plans, staged kernels, unpack counts."""
-
 import numpy as np
 import pytest
 

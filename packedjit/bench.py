@@ -1,41 +1,3 @@
-"""Experiment harness and CSV output.
-
-Six suites:
-
-- ``levels``   the October matrix: plain against levels A and C, with the
-               encoded-predicate, late-unpack and const-args flags.
-- ``planner``  experiment E1: the planner's five rules switched on one at a
-               time, every filter order, plain against packed, and level A
-               against level C with every rule on (specialization).
-- ``reduce``   how per-thread totals reach the result: one atomic per
-               thread (the first GPU run), per warp, or per block, with and
-               without the planner. Run with ``--variants`` to cover pass
-               rates from 1% to 90%.
-- ``cache``    experiment E3: a stream of Q6 queries with different
-               constants, run with no kernel cache, with a cache keyed by
-               kernel source, and with the cache plus constants passed as
-               kernel arguments.
-- ``core``     plain, naive packed and the planner's choice only, for E2
-               (``scripts/run_sirius.sh``).
-- ``duckdb``   experiment E2: the same queries in DuckDB on the CPU, on a
-               compressed database file and an in-memory copy (baselines.py).
-- ``cudf``     experiment E2: the same queries in cuDF on the GPU, if it is
-               installed (baselines.py).
-- ``sirius``   experiment E2: the same queries in Sirius on the GPU (pinned,
-               with and without its compression), if it loads (baselines.py).
-- ``endtoend`` our engine timed like the systems: SQL in, rows out, with the
-               planner's configuration (``PLANNER_CHOICE``).
-
-Timing on the GPU follows the proposal: 5 warm-up launches (the first also
-copies the columns to the device), then the timed repeats; report the median.
-
-Every record of the matrix suites (levels, planner, reduce) carries the exact unpack counts
-from planner.simulate (values and bits read per row, per thread and per
-warp). These do not depend on the hardware, so they are results even on the
-``twin`` backend. Timings are results only on the ``cuda`` backend: on the
-twin, compile time is the C++ compiler's and run time is a CPU emulation.
-"""
-
 from __future__ import annotations
 
 import csv
@@ -76,7 +38,6 @@ class Config:
 
 
 def default_configs() -> list[Config]:
-    """Baseline, both levels on identical bytes, and each optimization alone and together."""
     opt = Options
     return [
         Config(opt("P")),
@@ -98,7 +59,6 @@ def default_configs() -> list[Config]:
 
 
 def planner_configs() -> list[Config]:
-    """E1: each rule added in turn, every order, and the comparisons around them."""
     every = dict(late_unpack=True, plan="warp", merge_ranges=True, zone_skip=True)
     return [
         Config(Options("P")),
@@ -123,12 +83,10 @@ def planner_configs() -> list[Config]:
 
 
 def core_configs() -> list[Config]:
-    """The kernels compared with other systems in E2: plain, naive packed, the planner's choice."""
     return [Config(Options("P")), Config(Options("C")), Config(PLANNER_CHOICE)]
 
 
 def reduce_configs() -> list[Config]:
-    """The three reductions, on the naive packed kernel and with every planner rule."""
     every = dict(late_unpack=True, plan="warp", merge_ranges=True, zone_skip=True)
     return [Config(Options("P", reduce=r)) for r in codegen.REDUCTIONS] + \
         [Config(Options("C", reduce=r)) for r in codegen.REDUCTIONS] + \
@@ -136,7 +94,6 @@ def reduce_configs() -> list[Config]:
 
 
 def _measure(backend: str, kernel, bound, cat, layout, repeats: int):
-    """Return ``(raw result, compile seconds, [run seconds])``."""
     if backend == "twin":
         compile_s = twin.compile_seconds(kernel)
         twin.build(kernel)
@@ -156,7 +113,6 @@ def _measure(backend: str, kernel, bound, cat, layout, repeats: int):
 
 
 def query_set(cat: Catalog, names=None, with_variants: bool = False, seed: int = 0) -> list[tuple[str, str]]:
-    """``(name, sql)`` pairs: TPC-H queries and, optionally, the Q6 variants."""
     names = list(names or queries.TPCH)
     out = [(n, queries.TPCH[n]) for n in names]
     if with_variants:
@@ -166,7 +122,6 @@ def query_set(cat: Catalog, names=None, with_variants: bool = False, seed: int =
 
 def run_matrix(cat: Catalog, backend: str = "twin", query_names=None, configs=None,
                repeats: int = 5, with_variants: bool = False, seed: int = 0) -> list[dict]:
-    """Run every (query, configuration) pair and return one record each."""
     configs = configs or default_configs()
     records = []
     con = data.connect_source(cat)
@@ -230,7 +185,6 @@ def run_matrix(cat: Catalog, backend: str = "twin", query_names=None, configs=No
 
 
 def cache_stream(count: int, seed: int = 0) -> list[str]:
-    """Q6 with different constants, as a stream of repeated query shapes."""
     rng = random.Random(seed)
     out = []
     for _ in range(count):
@@ -262,11 +216,6 @@ def _run_once(backend: str, kernel, bound, cat) -> tuple:
 
 
 def run_cache(cat: Catalog, backend: str = "twin", count: int = 20, seed: int = 0) -> list[dict]:
-    """E3: the same stream with no cache, a source-keyed cache, and cache + const args.
-
-    A cache hit costs no compile time. Compile times are measured with a
-    fresh compile every time (no compiler-side cache).
-    """
     stream = cache_stream(count, seed)
     modes = [("no cache", False, False), ("cache", True, False), ("cache + const args", True, True)]
     records = []
@@ -298,11 +247,6 @@ def run_cache(cat: Catalog, backend: str = "twin", count: int = 20, seed: int = 
 
 def break_even_runs(compile_ms: float, run_ms: float, other_compile_ms: float,
                     other_run_ms: float) -> float | None:
-    """Runs after which a kernel has repaid its extra compile time.
-
-    Returns None when it never does (it is not faster per run), and 0 when
-    it is ahead from the first run.
-    """
     saved_per_run = other_run_ms - run_ms
     extra_compile = compile_ms - other_compile_ms
     if extra_compile <= 0 and saved_per_run >= 0:

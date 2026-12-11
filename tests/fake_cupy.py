@@ -1,21 +1,3 @@
-"""A stand-in for the small part of CuPy that packedjit/gpu.py uses.
-
-It lets the GPU runtime's own code (argument order, scalar types, device
-buffers, counters, timing calls, result decoding) run on a machine without a
-GPU. Kernels are compiled and run by the CPU twin (packedjit/twin.py).
-
-What this does NOT test: CuPy itself, NVRTC, or anything about the GPU. The
-API surface copied here is: RawModule(code, options).compile() and
-.get_function(name); calling a kernel as fn(grid, block, args); asarray,
-asnumpy, ndarray.set; cuda.Event (record, synchronize), cuda.get_elapsed_time
-(milliseconds), cuda.get_current_stream().synchronize(), cuda.Device
-(id, mem_info), cuda.runtime.getDeviceProperties, get_default_memory_pool().
-
-It is stricter than CuPy in one useful way: a scalar argument must be a
-NumPy scalar of exactly the parameter's size, since a wrong size passes
-garbage to a real kernel without any error.
-"""
-
 from __future__ import annotations
 
 import re

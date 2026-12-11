@@ -1,9 +1,3 @@
-"""Turn raw accumulators into result rows, and compare rows with DuckDB.
-
-Every backend (NumPy reference, CPU twin, CUDA) produces the same raw form:
-an int64 array of shape ``(ngroups, nslots)``. Slot 0 is the row count.
-"""
-
 from __future__ import annotations
 
 import math
@@ -19,7 +13,6 @@ INT64_MIN = np.iinfo(np.int64).min
 
 
 def slot_identity(func: str) -> int:
-    """The starting value of an accumulator."""
     return {"min": INT64_MAX, "max": INT64_MIN}.get(func, 0)
 
 
@@ -47,7 +40,6 @@ def _sort_key(value):
 
 
 def finalize(bound: BoundQuery, raw: np.ndarray, cat: Catalog) -> list[tuple]:
-    """Decode group ids, apply scales, compute averages and sort."""
     rows = []
     for gid in range(bound.ngroups):
         count = int(raw[gid, 0])
@@ -91,7 +83,6 @@ def _same(a, b, rel_tol: float) -> bool:
 
 def rows_match(bound: BoundQuery, ours: list[tuple], theirs: list[tuple],
                rel_tol: float = 1e-9) -> bool:
-    """Compare result rows. Row order counts only as far as ORDER BY fixes it."""
     if len(ours) != len(theirs):
         return False
     if not bound.order_by:

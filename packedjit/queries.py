@@ -1,5 +1,3 @@
-"""The TPC-H queries used in the experiments, in their standard form."""
-
 TPCH_Q6 = """
 select sum(l_extendedprice * l_discount) as revenue
 from lineitem

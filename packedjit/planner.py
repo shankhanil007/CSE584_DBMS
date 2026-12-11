@@ -1,65 +1,3 @@
-"""Encoding-aware planner: decides how a generated kernel filters and unpacks.
-
-It uses only catalog facts (per-column min, max, base and bit width, and the
-per-chunk min/max zone maps), never the data itself. The five rules from the
-project proposal map onto this module and codegen.py as follows:
-
-1. Order filters by cost (``Options.plan``). Each range filter becomes a
-   *stage*: the kernel unpacks one column, tests it, and drops the row before
-   touching the next column. Orders:
-
-   - ``sql``          the order the filters appear in the query (no planning)
-   - ``selectivity``  most selective first (the midterm prototype's rule)
-   - ``rank``         per-thread cost: minimise expected bits unpacked per row,
-                      which sorts stages by ``bits / (1 - selectivity)``
-                      (Hellerstein's predicate rank)
-   - ``warp``         per-warp cost: a warp of 32 threads reads a column if any
-                      of its rows is still alive. Estimated per chunk from the
-                      zone maps, so it sees clustering (sorted data) as well
-                      as random order (shuffled data).
-
-2. Merge two bounds into one unsigned test (``Options.merge_ranges``).
-   ``lo <= x && x <= hi`` becomes ``(unsigned)(x - lo) <= hi - lo``.
-   Range filters on the same column are always intersected into one stage.
-3. Packed constants (``Options.encoded_predicates``): bounds are moved into
-   the packed domain (``bound - base``) and the test reads packed codes.
-4. Late unpack (``Options.late_unpack``): columns that are not filtered are
-   unpacked only for rows that pass every stage.
-5. Block skip (``Options.zone_skip``): a chunk whose min/max cannot pass a
-   stage is skipped without reading any column. Only stages whose zone map
-   actually rules out a chunk are checked; on TPC-H's own row order that is
-   usually none, so the check costs nothing there.
-
-Splitting stages (``Options.split``), a refinement of rule 1 added after the
-second GPU run (SF 10, 2026-11-29):
-
-- ``each``  every stage is its own test: unpack, test, drop, then the next
-            column. This is what rules 1-5 did in both GPU runs.
-- ``warp``  consecutive stages are tested together (their columns are read
-            first, then one branch-free test) unless starting a new test
-            removes at least half of the warps that reached the current one
-            (``SPLIT_KEEP``). A separate test only saves reads when whole
-            warps drop out, while every test makes the next column's load
-            wait for the previous comparison. On the GPU, staging was about
-            13% slower than one test on unclustered rows, where nearly every
-            warp still needs every column, and faster on sorted rows, where
-            whole warps drop out. The 0.5 threshold is calibrated on that
-            run's 2-filter queries (one split decision each): splitting won
-            when at most 50% of warps still needed the second column and
-            lost when 90% or more did. This is the classic branching against
-            no-branching choice for conjunctions (Ross, "Selection conditions
-            in main memory", ACM TODS 2004), decided per warp from zone maps.
-
-Filters that are not a range on one column (OR, NOT, <>, column against
-column, arithmetic) stay in a *residual* predicate, tested after the stages.
-
-``simulate`` counts exactly what a generated kernel reads, per thread and
-per warp, by walking the same schedule the code generator emits. In the
-generated grid-stride loop a warp always covers 32 consecutive rows starting
-at a multiple of 32, so the per-warp counts match the GPU (unless the CUDA
-compiler moves loads across branches, which only a GPU profile can show).
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -80,11 +18,6 @@ MAX_PERMUTE = 7
 
 @dataclass(frozen=True)
 class Stage:
-    """One range filter: ``lo <= col <= hi`` on logical values.
-
-    ``lo`` or ``hi`` is None when that side needs no test (the query has no
-    such bound, or the catalog shows every value already satisfies it).
-    """
 
     col: str
     lo: int | None
@@ -115,7 +48,6 @@ class Plan:
         return [s.col for s in self.stages]
 
     def stage_groups(self) -> list[list[Stage]]:
-        """Stages in test order, consecutive stages of one test together."""
         groups = self.groups or tuple(range(len(self.stages)))
         out: list[list[Stage]] = []
         for stage, g in zip(self.stages, groups):
@@ -126,7 +58,6 @@ class Plan:
 
 
 def read_bits(cat: Catalog, name: str, level: str, layout: str | None = None) -> float:
-    """Bits a kernel reads per value of a column."""
     col = cat.column(name)
     if level == "P":
         return 32.0 if col.plain_dtype == "int32" else 64.0
@@ -144,7 +75,6 @@ def _conjuncts(where) -> list:
 
 
 def _as_range(e):
-    """``(column, lo, hi)`` for a single-column range test, else None."""
     if not (isinstance(e, Cmp) and isinstance(e.left, Col) and isinstance(e.right, Const)):
         return None
     c = e.right.value
@@ -158,7 +88,6 @@ def _as_range(e):
 
 
 def estimate_selectivity(lo: int | None, hi: int | None, vmin: int, vmax: int) -> float:
-    """Fraction of ``[vmin, vmax]`` inside ``[lo, hi]``, assuming a uniform spread."""
     low = vmin if lo is None else max(lo, vmin)
     high = vmax if hi is None else min(hi, vmax)
     if high < low:
@@ -167,7 +96,6 @@ def estimate_selectivity(lo: int | None, hi: int | None, vmin: int, vmax: int) -
 
 
 def chunk_selectivity(stage: Stage, cat: Catalog) -> np.ndarray:
-    """Estimated pass fraction of a stage in every chunk, from the zone map."""
     zone = cat.zone(stage.col)
     return _pass_fraction(stage, zone[:, 0], zone[:, 1])
 
@@ -180,12 +108,10 @@ def _pass_fraction(stage: Stage, zmin: np.ndarray, zmax: np.ndarray) -> np.ndarr
 
 
 def warp_prob(p: np.ndarray | float) -> np.ndarray | float:
-    """Chance that a warp of 32 rows, each alive with chance p, has one alive."""
     return 1.0 - (1.0 - p) ** WARP
 
 
 def thread_cost(stages) -> float:
-    """Expected bits per row for the filters, per thread (independent filters)."""
     alive, total = 1.0, 0.0
     for s in stages:
         total += s.bits * alive
@@ -195,11 +121,6 @@ def thread_cost(stages) -> float:
 
 def warp_cost(stages, sels: dict[str, np.ndarray], weights: np.ndarray,
               zone_skip: bool = False, groups=None) -> float:
-    """Expected bits per row for the filters, per warp, averaged over chunks.
-
-    With ``groups``, the stages of one test are read together: a warp that
-    reaches the test reads all of their columns.
-    """
     if not stages:
         return 0.0
     groups = tuple(range(len(stages))) if groups is None else groups
@@ -225,11 +146,6 @@ def _dead_chunks(stages, sels: dict[str, np.ndarray]) -> np.ndarray:
 
 def warp_reach(stages, sels: dict[str, np.ndarray], weights: np.ndarray,
                zone_skip: bool = False) -> list[float]:
-    """Per stage, the estimated share of warps with a row still alive there.
-
-    A warp has to read a stage's column only if one of its 32 rows is still
-    alive. Chunks that block skipping drops never reach any stage.
-    """
     if not stages:
         return []
     w = weights.astype(float).copy()
@@ -246,12 +162,6 @@ def warp_reach(stages, sels: dict[str, np.ndarray], weights: np.ndarray,
 
 
 def group_stages(reach: list[float], split: str = "each") -> tuple[int, ...]:
-    """Which stages share one test (see the module docstring, "Splitting stages").
-
-    ``each`` gives every stage its own test. ``warp`` starts a new test only
-    where at most ``SPLIT_KEEP`` of the warps that reached the current test
-    still reach the next stage, so the split drops at least half of them.
-    """
     if split not in SPLITS:
         raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
     if split == "each":
@@ -272,19 +182,6 @@ def _chunk_weights(cat: Catalog) -> np.ndarray:
 
 
 class WarpModel:
-    """The warp model's numbers for one set of stages, shared by every order of them.
-
-    ``warp_reach`` and ``warp_cost`` state the model; this computes the same
-    values faster. The share of warps alive when a stage runs depends only on
-    *which* stages ran before it, not on their order, so one number per subset
-    of stages (``alive_rows``) gives the reach and the cost of every order:
-    at most 2^k passes over the chunks instead of about 2k per order (k!
-    orders). Searching the orders is then scalar arithmetic. Chunks that block
-    skipping drops are removed first (exactly), and a column with the same
-    min/max in every chunk counts as one number. With more than
-    ``sample_chunks`` chunks left, the model is evaluated on that many, evenly
-    spaced (so in proportion to how the data is laid out); with fewer it is exact.
-    """
 
     def __init__(self, stages, cat: Catalog, zone_skip: bool = False, sample_chunks: int | None = None):
         sample_chunks = sample_chunks or SAMPLE_CHUNKS
@@ -336,7 +233,6 @@ class WarpModel:
         return self._alive[mask]
 
     def alive_rows(self, mask: int) -> float:
-        """Rows in warps with a row alive after the stages in ``mask`` (a bit set)."""
         if mask not in self._rows:
             p = self._share(mask)
             self._rows[mask] = (float(warp_prob(p) * self.live) if isinstance(p, float)
@@ -344,7 +240,6 @@ class WarpModel:
         return self._rows[mask]
 
     def reach(self, order) -> list[float]:
-        """Same as ``warp_reach``."""
         if self.live <= 0:
             return [0.0] * len(order)
         out, mask = [], 0
@@ -354,7 +249,6 @@ class WarpModel:
         return out
 
     def cost(self, order, groups) -> float:
-        """Same as ``warp_cost``."""
         bits, mask, rows = 0.0, 0, 0.0
         for k, s in enumerate(order):
             if k == 0 or groups[k] != groups[k - 1]:
@@ -364,12 +258,6 @@ class WarpModel:
         return bits / self.total
 
     def best_order(self, start, split: str) -> list[Stage]:
-        """The cheapest order; of equally cheap ones the one with fewer tests.
-
-        Walks the orders of ``start`` in ``itertools.permutations`` order,
-        stage by stage, and drops a prefix once its cost alone exceeds the
-        best complete order (later stages only add cost).
-        """
         groups = group_stages(self.reach(start), split)
         best, best_cost, best_tests = list(start), self.cost(start, groups), groups[-1] + 1
         n, live = len(start), self.live or 1.0
@@ -401,7 +289,6 @@ class WarpModel:
 
 
 def _warp_prob_fast(p: np.ndarray) -> np.ndarray:
-    """``warp_prob`` by five squarings (2^5 = 32 rows); ``**`` is about 5x slower."""
     q = 1.0 - p
     for _ in range(5):
         np.multiply(q, q, out=q)
@@ -410,12 +297,6 @@ def _warp_prob_fast(p: np.ndarray) -> np.ndarray:
 
 def order_stages(stages: list[Stage], order: str, cat: Catalog, zone_skip: bool = False,
                  split: str = "each", model: WarpModel | None = None) -> list[Stage]:
-    """Put stages in the order the chosen rule prefers. Ties keep query order.
-
-    The ``warp`` order minimises the warp model's bits. With ``split="warp"``
-    each candidate order is costed with the tests it would be grouped into,
-    and of equally cheap orders the one with fewer tests wins.
-    """
     if order == "sql":
         return list(stages)
     if order == "selectivity":
@@ -433,13 +314,6 @@ def order_stages(stages: list[Stage], order: str, cat: Catalog, zone_skip: bool 
 def make_plan(bound: BoundQuery, cat: Catalog, order: str = "warp", level: str = "C",
               layout: str | None = None, clip: bool = True, zone_skip: bool = False,
               split: str = "each") -> Plan:
-    """Split the WHERE clause into ordered range stages and a residual.
-
-    ``clip`` lets the catalog remove bounds every value already satisfies.
-    It is turned off when constants are kernel arguments, so that the kernel
-    text depends only on the query's shape and one kernel serves any
-    constants. ``split`` decides which stages share one test.
-    """
     if order not in ORDERS:
         raise ValueError(f"order must be one of {ORDERS}, got {order!r}")
     ranges: dict[str, list] = {}
@@ -484,7 +358,6 @@ def make_plan(bound: BoundQuery, cat: Catalog, order: str = "warp", level: str =
 
 
 def accumulation_columns(bound: BoundQuery) -> list[str]:
-    """Columns the GROUP BY and the aggregates read."""
     cols: list[str] = []
     for g in bound.groups:
         if g.col not in cols:
@@ -497,7 +370,6 @@ def accumulation_columns(bound: BoundQuery) -> list[str]:
 
 
 def kernel_columns(bound: BoundQuery, plan: Plan | None) -> list[str]:
-    """Columns a kernel reads, in the order it first needs them."""
     if plan is None:
         return bound.columns
     cols = plan.stage_columns if not plan.never else []
@@ -509,7 +381,6 @@ def kernel_columns(bound: BoundQuery, plan: Plan | None) -> list[str]:
 
 @dataclass
 class Work:
-    """What one kernel reads, counted exactly over the data."""
 
     n: int
     bits: dict[str, float]
@@ -534,14 +405,12 @@ class Work:
 
     @property
     def warp_bits_per_row(self) -> float:
-        """Bits per row moved when a warp reads a column for all its 32 rows."""
         if not self.ngroups:
             return 0.0
         return sum(self.warp_reads[c] * self.bits[c] for c in self.warp_reads) / self.ngroups
 
 
 def _zone_ok(stage: Stage, cat: Catalog) -> np.ndarray:
-    """Per chunk: can any row pass this stage, judging by its zone map?"""
     zone = cat.zone(stage.col)
     ok = np.ones(zone.shape[0], dtype=bool)
     if stage.lo is not None:
@@ -552,7 +421,6 @@ def _zone_ok(stage: Stage, cat: Catalog) -> np.ndarray:
 
 
 def zone_alive(plan: Plan, cat: Catalog) -> np.ndarray:
-    """Per chunk: can any row pass every checked stage?"""
     alive = np.ones(cat.nchunks, dtype=bool)
     for s in plan.stages:
         if s.col in plan.zone_columns:
@@ -562,7 +430,6 @@ def zone_alive(plan: Plan, cat: Catalog) -> np.ndarray:
 
 def simulate(bound: BoundQuery, cat: Catalog, plan: Plan | None, late_unpack: bool,
              zone_skip: bool = False, level: str = "C", layout: str | None = None) -> Work:
-    """Count the values a generated kernel reads. Mirrors codegen.generate."""
     n = cat.n
     cols = kernel_columns(bound, plan)
     bits = {c: read_bits(cat, c, level, layout) for c in cols}
@@ -621,7 +488,6 @@ def simulate(bound: BoundQuery, cat: Catalog, plan: Plan | None, late_unpack: bo
 
 
 def describe(plan: Plan) -> str:
-    """A short human-readable account of a plan."""
     lines = [f"order: {plan.order}"]
     if plan.never:
         lines.append("no row can pass: a filter's range lies outside the column's min/max")
